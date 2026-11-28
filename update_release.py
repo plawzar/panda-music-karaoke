@@ -13,13 +13,16 @@ import socket
 import stat
 import sys
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
 REPO = "plawzar/panda-music-karaoke"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
-DOWNLOAD = f"https://github.com/{REPO}/releases/download/"
+PUBLIC_RELEASES = f"https://github.com/{REPO}/releases"
+DOWNLOAD = f"{PUBLIC_RELEASES}/download/"
+MAX_RELEASE_PAGE = 4 * 1024 * 1024
 ARCHIVE_PREFIX = "PANDA MUSIC Karaoke Studio/"
 MAC_LAUNCHER = "Launch PANDA MUSIC Karaoke - Mac.command"
 WINDOWS_LAUNCHER = "Launch PANDA MUSIC Karaoke - Windows.bat"
@@ -52,7 +55,10 @@ class GitHubRedirects(HTTPRedirectHandler):
 
 
 def get_bytes(url, limit):
-    request = Request(url, headers={"User-Agent": "PANDA-MUSIC-Karaoke-Studio", "Accept": "application/vnd.github+json"})
+    headers = {"User-Agent": "PANDA-MUSIC-Karaoke-Studio"}
+    if urlsplit(url).netloc == "api.github.com":
+        headers["Accept"] = "application/vnd.github+json"
+    request = Request(url, headers=headers)
     with build_opener(GitHubRedirects).open(request, timeout=5) as response:
         payload = response.read(limit + 1)
     if len(payload) > limit:
@@ -68,6 +74,11 @@ def version_key(tag):
     return int(major), int(minor), int(patch), beta is None, int(beta or 0)
 
 
+def release_archive(tag):
+    filename = f"PANDA-MUSIC-Karaoke-Studio-Windows-macOS-{tag}.zip"
+    return filename, f"{DOWNLOAD}{tag}/{filename}"
+
+
 def find_release(current, releases):
     installed = version_key(current)
     if installed is None:
@@ -80,8 +91,7 @@ def find_release(current, releases):
             continue
         if installed[3] and (not version[3] or release.get("prerelease")):
             continue
-        filename = f"PANDA-MUSIC-Karaoke-Studio-Windows-macOS-{tag}.zip"
-        expected_url = f"{DOWNLOAD}{tag}/{filename}"
+        filename, expected_url = release_archive(tag)
         for asset in release.get("assets", []):
             digest = asset.get("digest") or ""
             size = asset.get("size") or 0
@@ -91,6 +101,57 @@ def find_release(current, releases):
                 candidates.append((version, tag, expected_url, digest[7:], size))
                 break
     return max(candidates, default=None)
+
+
+def public_archive_digest(tag, page):
+    filename, url = release_archive(tag)
+    link = f'href="{urlsplit(url).path}"'
+    digest_label = f'aria-label="Copy to clipboard digest for {filename}"'
+    for row in re.findall(r"<li\b[^>]*>(.*?)</li>", page, re.DOTALL):
+        if link in row:
+            match = re.search(r"<clipboard-copy\b[^>]*" + re.escape(digest_label)
+                              + r'[^>]*\bvalue="sha256:([0-9a-f]{64})"', row)
+            if match:
+                return match[1]
+    return None
+
+
+def find_public_release(current):
+    installed = version_key(current)
+    if installed is None:
+        raise ValueError("unsupported installed version")
+    page = get_bytes(PUBLIC_RELEASES, MAX_RELEASE_PAGE).decode("utf-8")
+    sections = re.findall(
+        r'<section\b[^>]*\bdata-release-anchor="release-([^"]+)"[^>]*>(.*?)</section>',
+        page, re.DOTALL,
+    )
+    candidates = []
+    for tag, section in sections:
+        version = version_key(tag)
+        if version is None or version <= installed:
+            continue
+        if installed[3] and (not version[3] or re.search(r">\s*Pre-release\s*</span>", section)):
+            continue
+        candidates.append((version, tag))
+    if not sections:
+        raise ValueError("GitHub's public releases page could not be read")
+    for version, tag in sorted(set(candidates), reverse=True):
+        assets = get_bytes(f"{PUBLIC_RELEASES}/expanded_assets/{tag}", MAX_RELEASE_PAGE).decode("utf-8")
+        digest = public_archive_digest(tag, assets)
+        if digest:
+            _, url = release_archive(tag)
+            return version, tag, url, digest, None
+    return None
+
+
+def check_release(current):
+    try:
+        releases = json.loads(get_bytes(RELEASES, 1024 * 1024))
+    except HTTPError as error:
+        if error.code not in {403, 429}:
+            raise
+        return find_public_release(current)
+    return find_release(current, releases)
 
 
 def package_path(name):
@@ -265,7 +326,7 @@ def main(root):
         if not sys.stdin.isatty():
             return 0
         current = (root / "VERSION").read_text().strip()
-        candidate = find_release(current, json.loads(get_bytes(RELEASES, 1024 * 1024)))
+        candidate = check_release(current)
         if not candidate:
             return 0
         _, tag, url, digest, size = candidate
@@ -275,8 +336,8 @@ def main(root):
             print("Close the running studio and start the launcher again to update.", flush=True)
             return 0
         print(f"Downloading studio {tag} from GitHub…", flush=True)
-        payload = get_bytes(url, size)
-        if len(payload) != size or sha256(payload).hexdigest() != digest:
+        payload = get_bytes(url, size if size is not None else MAX_ARCHIVE)
+        if (size is not None and len(payload) != size) or sha256(payload).hexdigest() != digest:
             raise ValueError("update file does not match its GitHub checksum")
         if studio_running():
             print("Close the running studio and start the launcher again to update.", flush=True)

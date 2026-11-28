@@ -2,7 +2,7 @@
 
 Бесплатная локальная студия для синхронизации текста с вокалом, экспорта TTML/LRC и подготовки текстов для Apple Music и Genius.
 
-**[📥 Скачать для Windows и Mac · beta.8 · ZIP 14 МБ](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.8/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.8.zip)** · [Что нового](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.8)
+**[📥 Скачать для Windows и Mac · beta.9 · ZIP 14 МБ](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.9/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.9.zip)** · [Что нового](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.9)
 
 ## 🚀 Как запустить
 
