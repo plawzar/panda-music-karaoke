@@ -1,5 +1,5 @@
 PANDA MUSIC — Караоке-студия
-v0.1.0-beta.9 для Windows и macOS
+v0.1.0-beta.10 для Windows и macOS
 
 1. Распакуй ZIP в папку, где можно сохранять файлы.
 2. На Windows 10/11 x64 открой Launch PANDA MUSIC Karaoke - Windows.bat.
