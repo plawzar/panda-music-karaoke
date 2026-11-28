@@ -57,6 +57,15 @@ from syllable_aligner import SyllableAligner, alignment_phase, report_alignment_
 
 from lyrics_tools import router as lyrics_tools_router
 
+from zipfile import BadZipFile
+from update_release import prepare_sync_reference
+
+try:
+    prepare_sync_reference(Path(__file__).resolve().parent)
+except (OSError, ValueError, RuntimeError, EOFError, BadZipFile) as exc:
+    logging.warning('Could not prepare synchronization reference: %s', exc)
+
+
 app = FastAPI(title="TTML Lyrics Studio")
 app.include_router(lyrics_tools_router)
 

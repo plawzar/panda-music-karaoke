@@ -2,7 +2,7 @@
 
 Бесплатная локальная студия для синхронизации текста с вокалом, экспорта TTML/LRC и подготовки текстов для Apple Music и Genius.
 
-**[📥 Скачать для Windows и Mac · beta.7 · ZIP 14 МБ](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.7/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.7.zip)** · [Что нового](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.7)
+**[📥 Скачать для Windows и Mac · beta.8 · ZIP 14 МБ](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.8/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.8.zip)** · [Что нового](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.8)
 
 ## 🚀 Как запустить
 
@@ -24,7 +24,7 @@
 
 Размер установки зависит от моделей и драйверов. Ориентир по свободному месту — от **8 ГБ** для базовой установки и от **20 ГБ** для Windows с NVIDIA. Поддержка AMD Radeon экспериментальная.
 
-🔄 **С beta.6 и старше** требуется один ручной переход. [Инструкция по запуску и обновлению](START-HERE.txt)
+🔄 **Начиная с beta.6** обновления устанавливает лаунчер. Откройте его и нажмите `Y`, когда появится предложение. [Инструкция по запуску и обновлению](START-HERE.txt)
 
 ![Редактор таймингов PANDA MUSIC](docs/studio-screenshot.png)
 

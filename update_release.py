@@ -1,5 +1,6 @@
 """Offer a verified GitHub release before starting the local studio."""
 
+from base64 import b64decode
 from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
@@ -34,6 +35,7 @@ SYNC_REFERENCE_FILES = {
     PurePosixPath(f"resources/lyrics-sync/sindeiru-krov/3. sindeiru - кровь.{extension}")
     for extension in ("wav", "txt", "ttml", "lrc")
 }
+SYNC_REFERENCE_PACK = PurePosixPath('resources/lyrics-sync/reference-data.txt')
 MAX_ARCHIVE = 64 * 1024 * 1024
 RESTART = 20
 BLOCKED = 21
@@ -211,6 +213,31 @@ def install_update(root, area, payload, tag):
             rollback(root, area)
             raise
         finish_journal(area)
+
+
+def prepare_sync_reference(root):
+    pack = local_path(root, SYNC_REFERENCE_PACK)
+    if not pack.is_file():
+        return
+    destinations = {path.as_posix(): local_path(root, path) for path in SYNC_REFERENCE_FILES}
+    if all(path.is_file() for path in destinations.values()):
+        return
+    if pack.stat().st_size > MAX_ARCHIVE:
+        raise ValueError('reference package is too large')
+    with ZipFile(BytesIO(b64decode(pack.read_bytes().strip(), validate=True))) as archive:
+        entries = archive.infolist()
+        if (len(entries) != len(destinations) or set(archive.namelist()) != destinations.keys()
+                or sum(entry.file_size for entry in entries) > MAX_ARCHIVE):
+            raise ValueError('unexpected reference package contents')
+        with TemporaryDirectory(dir=pack.parent) as temporary:
+            for name, destination in destinations.items():
+                if destination.exists():
+                    continue
+                staged_file = Path(temporary) / destination.name
+                with archive.open(name) as source, staged_file.open('wb') as target:
+                    shutil.copyfileobj(source, target)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                staged_file.replace(destination)
 
 
 def studio_running():
