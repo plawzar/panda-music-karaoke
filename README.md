@@ -1,19 +1,19 @@
-# PANDA MUSIC — Караоке-студия
+# 🐼 PANDA MUSIC — Караоке-студия
 
 Бесплатная локальная студия для синхронизации текста с вокалом, экспорта TTML/LRC и подготовки текстов для Apple Music и Genius.
 
-**[Скачать beta.7 для Windows и Mac — ZIP 14 МБ](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.7/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.7.zip)** · [Что нового](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.7)
+**[📥 Скачать для Windows и Mac · beta.7 · ZIP 14 МБ](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.7/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.7.zip)** · [Что нового](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.7)
 
-## Запуск
+## 🚀 Как запустить
 
-Распакуйте ZIP и запустите файл для своей системы:
+📂 Распакуйте ZIP. Внутри два файла запуска, выберите свой.
 
-- **Windows** — `Launch PANDA MUSIC Karaoke - Windows.bat`
-- **Mac** — `Launch PANDA MUSIC Karaoke - Mac.command`
+- 🪟 **Windows** — `Launch PANDA MUSIC Karaoke - Windows.bat`
+- 🍎 **Mac** — `Launch PANDA MUSIC Karaoke - Mac.command`
 
-При первом запуске нужен интернет. Лаунчер сам скачает зависимости и текстовую модель. Модели синхронизации скачиваются по мере использования. Аудио и тексты обрабатываются на компьютере.
+🌐 При первом запуске нужен интернет. Лаунчер сам скачает зависимости и текстовую модель. Модели синхронизации скачиваются по мере использования. Аудио и тексты обрабатываются на компьютере.
 
-## Модели и место на диске
+## 💾 Модели и место на диске
 
 | Для чего | Модель | Вес |
 | --- | --- | ---: |
@@ -24,8 +24,8 @@
 
 Размер установки зависит от моделей и драйверов. Ориентир по свободному месту — от **8 ГБ** для базовой установки и от **20 ГБ** для Windows с NVIDIA. Поддержка AMD Radeon экспериментальная.
 
-**С beta.6 и старше** требуется один ручной переход. [Инструкция по запуску и обновлению](START-HERE.txt)
+🔄 **С beta.6 и старше** требуется один ручной переход. [Инструкция по запуску и обновлению](START-HERE.txt)
 
 ![Редактор таймингов PANDA MUSIC](docs/studio-screenshot.png)
 
-[Эталон синхронизации](resources/lyrics-sync/sindeiru-krov) · [Сообщить об ошибке](https://github.com/plawzar/panda-music-karaoke/issues/new) · [Авторство](NOTICE.md) · [GPLv3](LICENSE)
+[🎧 Эталон синхронизации](resources/lyrics-sync/sindeiru-krov) · [💬 Сообщить об ошибке](https://github.com/plawzar/panda-music-karaoke/issues/new) · [Авторство](NOTICE.md) · [GPLv3](LICENSE)
