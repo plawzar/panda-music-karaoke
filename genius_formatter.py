@@ -236,9 +236,33 @@ def prepare_genius(rows, artists):
     return lyrics, source_sections, roster, repeats, title, data
 
 
+def missing_verse_after_chorus(lyrics, source_sections):
+    """Recover a verse boundary when the next complete chorus matches an earlier prefix."""
+    inferred = {}
+    headers = sorted(source_sections)
+    ends = headers[1:] + [len(lyrics)]
+    def key(row):
+        return (VOICE_TAG.sub('', row.text).casefold(), row.voices)
+
+    for index, (start, next_start) in enumerate(zip(headers, headers[1:])):
+        next_end = ends[index + 1]
+        first, second = source_sections[start], source_sections[next_start]
+        if first.kind != second.kind or first.kind not in ("chorus", "refrain") or first.legend != second.legend:
+            continue
+        length = next_end - next_start
+        boundary = start + length
+        if length < 2 or next_start - boundary < 2:
+            continue
+        prefix = [key(row) for row in lyrics[start:boundary]]
+        if prefix == [key(row) for row in lyrics[next_start:next_end]] and key(lyrics[boundary]) not in prefix:
+            inferred[boundary] = Section("verse")
+    return inferred
+
+
 def choose_sections(lyrics, source_sections, repeats, proposed):
     index_by_number = {line.number: index for index, line in enumerate(lyrics)}
-    accepted = dict(source_sections)
+    recovered = missing_verse_after_chorus(lyrics, source_sections)
+    accepted = {**recovered, **source_sections}
     for index in sorted(repeats):
         accepted.setdefault(index, Section("chorus"))
     stanza_starts = [i for i, line in enumerate(lyrics) if line.after_break]
@@ -304,7 +328,7 @@ def choose_sections(lyrics, source_sections, repeats, proposed):
                 continue
         chosen[index] = section
         has_ai |= index not in accepted
-    return chosen, has_ai
+    return chosen, has_ai, bool(recovered)
 
 
 def style_voice(text, index):
@@ -402,7 +426,7 @@ def render_genius(prepared, proposed):
     lyrics, source_sections, roster, repeats, title, _ = prepared
     words = "".join(row.text for row in lyrics)
     russian = len(re.findall(r"[а-яё]", words, re.I)) >= max(1, len(re.findall(r"[a-z]", words, re.I)))
-    starts, has_ai = choose_sections(lyrics, source_sections, repeats, proposed)
+    starts, has_ai, recovered = choose_sections(lyrics, source_sections, repeats, proposed)
     if not starts and lyrics and all(row.voices for row in lyrics):
         starts = {0: Section("verse")}
     if not starts:
@@ -442,7 +466,8 @@ def render_genius(prepared, proposed):
         if not valid_section_output(block, expected, lyrics[index:end], roster):
             return manual_draft(lyrics, source_sections, roster, title, russian, INTEGRITY_WARNING)
         output.append(block)
-    mode = "ai" if has_ai else "source" if source_sections and not repeats.difference(source_sections) else "fallback"
+    mode = ("ai" if has_ai else "inferred" if recovered else
+            "source" if source_sections and not repeats.difference(source_sections) else "fallback")
     warnings = [GAP_WARNING] if mode != "source" or len(source_sections) < len(starts) else []
     if uncertain_voices:
         warnings.append(VOICE_WARNING)

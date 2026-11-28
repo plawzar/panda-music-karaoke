@@ -15,15 +15,15 @@ def _pattern(expression):
 # Curated common names from the controlled-substance list and editorial terms.
 # Keep ordinary words, drug brand names and street names with other meanings below.
 _EXPLICIT = _pattern(
-    r"2c[-‑ ]?b|2с[-‑ ]?в|lsd[-‑ ]?25|лсд[-‑ ]?25|наркотик\w*|наркот[уаеой]+|наркоман\w*|кокаин\w*|крэк\w*|героин\w*|"
+    r"2c[-‑ ]?b|2с[-‑ ]?в|lsd[-‑ ]?25|лсд[-‑ ]?25|наркотик\w*|наркот[уаеой]+|наркоман\w*|кокаин\w*|крэк\w*|героин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|"
     r"амфетамин\w*|метамфетамин\w*|мефедрон\w*|метадон\w*|"
     r"марихуан\w*|каннабис\w*|гашиш\w*|анаш\w*|"
     r"псилоцибин\w*|псилоцин\w*|фентанил\w*|кетамин\w*|"
-    r"морфин\w*|галлюциноген\w*|опиоид\w*|опиат\w*|экстази|мдма|лсд|тгк|"
+    r"морфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|галлюциноген\w*|опиоид\w*|опиат\w*|экстази|мдма|лсд|тгк|"
     r"cocaine|crack cocaine|heroin|amphetamine|methamphetamine|mephedrone|"
     r"methadone|marijuana|cannabis|hashish|psilocybin|psilocin|"
     r"fentanyl|ketamine|morphine|opioids?|mdma|lsd|thc|"
-    r"опиум\w*|опи[йяюе]\w*|дезоморфин\w*|диацетилморфин\w*|"
+    r"опиум\w*|опи[йяюе]\w*|дезоморфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|диацетилморфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|"
     r"гидрокодон\w*|гидроморфон\w*|оксикодон\w*|оксиморфон\w*|"
     r"бупренорфин\w*|кодеин\w*|трамадол\w*|альфентанил\w*|суфентанил\w*|ремифентанил\w*|"
     r"карфентанил\w*|дигидрокодеин\w*|гидроморфинол\w*|ацетилфентанил\w*|"
@@ -53,7 +53,7 @@ _FUZZY = (
     "оксикодон", "гидрокодон", "трамадол", "карфентанил", "альпразолам",
     "прегабалин", "мескалин", "меткатинон", "пировалерон", "дезоморфин",
     "псилоцин", "морфин", "кодеин", "метилфенидат", "hydrocodone", "oxycodone",
-    "tramadol", "mescaline", "methadone", "alprazolam", "pregabalin",
+    "tramadol", "mescaline", "methadone", "alprazolam", "pregabalin", "перкоцет", "перкосет", "percocet",
 )
 _TABLETS = _pattern(r"таблет[а-яё]+|табл[аы]|пилюл[а-яё]+|кол[её]с(?:о|а|у|ом|е|ам|ами|ах)|"
     r"pills?|tablets?|wheels?")
@@ -66,14 +66,29 @@ _CANNABIS = _pattern(
 )
 _PARTY = _pattern(r"молли|molly|xtc|[еэ]шк[а-яё]+|драг[аиуом]*|drugs?|"
     r"диско[-‑ ]?бисквит\w*|disco biscuits?|хтс|"
-    r"ксанакс\w*|xanax|xans|занни|zanbars|zannies|перкоцет\w*|percocet|percs?|"
+    r"ксанакс\w*|xanax|xans|занни|zanbars|zannies|"
     r"оксиконтин\w*|oxycontin|oxys|addy|adderall|риталин\w*|ritalin|"
     r"рогипнол\w*|rohypnol|субутекс\w*|subutex|сабоксон\w*|suboxone")
+_PERK_SHORT = _pattern(r"п[её]рк(?:ами|ам|ах|ов|ом|а|у|е|и|с)?|percs?")
+_PERCOCET = _pattern(r"перко[цс]ет(?:ами|ам|ах|ов|ом|а|у|е|ы)?|percocets?")
+_DISTINCT_SLANG = _pattern(
+    r"ксанакс\w*|xanax|xans|занни|zanbars|zannies|оксиконтин\w*|oxycontin|"
+    r"adderall|риталин\w*|ritalin|рогипнол\w*|rohypnol|субутекс\w*|subutex|"
+    r"сабоксон\w*|suboxone|lyrica|диско[-‑ ]?бисквит\w*|disco biscuits?|"
+    r"первитин\w*|pervitin|мепфедрон\w*|мефед(?:ами|ам|ах|ов|ом|а|у|е|ы)?|герыч\w*|ганж\w*|гандж\w*|"
+    r"ganja|spliffs?|сплифф?\w*|purple drank|sizzurp|codeine syrup|"
+    r"shabu|yaba|honey oil|hash oil"
+)
+_PERK_GAME = _pattern(
+    r"в игре|игров\w*|видеоигр\w*|персонаж\w*|дерево навыков|прокач\w*|"
+    r"fallout|dead by daylight|call of duty|skill tree|unlock\w*|gameplay"
+)
 _OTHER = _pattern(r"кокс[а-яё]*|соли?|фен[а-яё]*|герыч[а-яё]*|snow|speed|meth|smack|acid|"
     r"меф|амф|гаш|ск|клад\w*|кока|дурман|порошок|порох|"
     r"кристалл\w*|пудр\w*|снег\w*|п[её]сок|беляк\w*|льдышк\w*|"
     r"lean|purple drank|sizzurp|codeine syrup|crank|shabu|yaba|snowball|"
     r"blow|flake|coke|kief|dabs?|shatter|budder|honey oil")
+_SHORT_DRUG_SLANG = _pattern(r"меф|амф|гаш")
 _PERSON_ALIAS = _pattern(r"mary[\s-]+jane|мэри[\s-]+джейн|молли|molly")
 _REVIEW_ALONE = _pattern(r"mary[\s-]+jane|мэри[\s-]+джейн|блант[а-яё]*|weed|ganja|kush|spliff|blunts?")
 _TABLET_WORD = _pattern(r"таблет[а-яё]+|табл[аы]|пилюл[а-яё]+|pills?|tablets?")
@@ -127,6 +142,7 @@ _EVERYDAY_PREPARATION = _pattern(
 )
 _TOBACCO = _pattern(r"сигарет\w*|табак\w*|табач\w*|cigarettes?|tobacco")
 _WORD = re.compile(r"[^\W\d_]+")
+_SPELLED_WORD = re.compile(r"(?<!\w)[^\W\d_](?:[.*·‐‑–-][^\W\d_]){4,}(?!\w)")
 _CLAUSE = re.compile(r"[^,;.!?…]+")
 _ACTION_GAP = re.compile(
     r"\s*(?:(?:же|себе|это|этот|эту|эти|весь|всю|вчера|сегодня|снова|опять|только|"
@@ -139,6 +155,23 @@ _MEDICAL = _pattern(
     r"витамин\w*|аспирин\w*|ибупрофен\w*|парацетамол\w*|антибиотик\w*|"
     r"таблетк\w* от аллергии|по назначению|больниц\w*|clinic|doctor|prescribed|"
     r"prescription|headache|vitamins?|ibuprofen|antibiotics?"
+)
+_CAUTION_CONTEXT = _pattern(
+    r"не\s+(?:употребля\w*|пробу\w*|принима\w*|нюха\w*|колю|курю|советую|рекомендую)|"
+    r"не\s+(?:стоит|надо|нужно)\s+(?:употребля\w*|пробова\w*|принима\w*)|"
+    r"отказал\w*\s+от|(?:вред|опасность)\s+(?:для здоровья|употребления)|"
+    r"разруша\w*\s+(?:здоровье|жизнь)|вызыва\w*\s+зависимость|опас\w*\s+для здоровья|"
+    r"(?:do not|don't|never)\s+(?:use|take|try)|causes addiction"
+)
+_EDITORIAL_CUES = (
+    (_pattern(r"где\s+(?:купить|достать|взять|заказать)|адрес\s+(?:дилера|закладки)|у кого\s+(?:купить|достать)"),
+     "Возможное указание на место или способ приобретения"),
+    (_pattern(r"как\s+(?:изготовить|производить|приготовить|вырастить|культивировать|употреблять|принимать)|"
+              r"способ\w*\s+(?:изготовления|употребления|выращивания|сбыта)"),
+     "Возможное описание способа изготовления, выращивания, сбыта или употребления"),
+    (_pattern(r"всем\s+советую|стоит\s+попробовать|обязательно\s+попробуй|нужно\s+употреблять|"
+              r"это\s+нормально|ничего\s+плохого|безопасно|помога\w*\s+расслабиться|да[её]т\s+уверенность"),
+     "Возможное поощрение употребления, оправдание или описание преимуществ"),
 )
 _VEHICLE = _pattern(
     r"машин\w*|авто\w*|шин\w*|резин\w*|велосипед\w*|диск\w*|рул\w*|"
@@ -194,7 +227,7 @@ def _one_edit(word, term):
 @lru_cache(maxsize=2048)
 def _close_term(word):
     normalized = _normalize(word)
-    if len(normalized) < 6:
+    if len(normalized) < 6 or re.fullmatch(r'герои|героин(?:я|ю|ей|ям|ями|ях)|морфинг\w*', normalized):
         return None
     if normalized in _FUZZY:
         return normalized
@@ -311,11 +344,33 @@ def screen_lyrics(rows, memo, *, cancelled=None):
     for index, line in enumerate(rows):
         if cancelled and cancelled():
             raise InterruptedError("Lyric review cancelled")
-        marks = [(*hit.span(), "red") for hit in confirmed.finditer(line)]
+        marks = []
         marks.extend((*hit.span("term"), "red") for hit in administration[index])
         connected_use = any(administration[max(0, index - 1):index + 2])
         candidates = {}
         nearby = " ".join(rows[max(0, index - 1): index + 2])
+        marks.extend((*hit.span(), "red") for pattern in (confirmed, _DISTINCT_SLANG) for hit in pattern.finditer(line))
+        editorial = set()
+        terms = (confirmed, _DISTINCT_SLANG, _PERCOCET, _PERK_SHORT)
+        if any(pattern.search(nearby) for pattern in terms):
+            for pattern, reason in _EDITORIAL_CUES:
+                for hit in pattern.finditer(line):
+                    context = _context_for(line, *hit.span())
+                    if _CAUTION_CONTEXT.search(context) or _PERK_GAME.search(context):
+                        continue
+                    same_context = any(term.search(context) for term in terms)
+                    if same_context or (not line[hit.end():].strip(" :—–-") and not _COOKING.search(context)):
+                        editorial.add(hit.span())
+                        if same_context:
+                            marks.append((*hit.span(), "red"))
+                        _add_suggestion(candidates, *hit.span(), reason)
+        for alias in (_PERK_SHORT, _PERCOCET):
+            for hit in alias.finditer(line):
+                context = _context_for(line, *hit.span())
+                use = _has_linked_cue(line, hit, _SWALLOW) or _has_linked_cue(line, hit, _USE)
+                if alias is _PERK_SHORT and _PERK_GAME.search(context) and not use:
+                    continue
+                marks.append((*hit.span(), "red"))
         for pattern in ambiguous:
             for hit in pattern.finditer(line):
                 context = _context_for(line, *hit.span())
@@ -342,11 +397,15 @@ def screen_lyrics(rows, memo, *, cancelled=None):
                     strong = strong or (_PARTY_CONTEXT.search(context) and _has_linked_cue(line, hit, _PROCURING))
                 elif pattern is _PARTY:
                     strong = strong or (_has_linked_cue(line, hit, _SWALLOW) and not _MEDICAL.search(context))
-                if strong and not medical:
+                short_slang = pattern is _OTHER and _SHORT_DRUG_SLANG.fullmatch(term)
+                if short_slang:
+                    strong = strong or _has_linked_cue(line, hit, _USE) or _has_linked_cue(line, hit, _SWALLOW)
+                caution = _CAUTION_CONTEXT.search(context)
+                if strong and (not medical or caution):
                     marks.append((*hit.span(), "red"))
                 elif tablet:
                     _add_suggestion(candidates, *hit.span(), "Таблетки без явного наркотического контекста")
-                elif (pattern is _TABLETS or pattern is _PARTY or confirmed.search(nearby)
+                elif (pattern is _TABLETS or pattern is _PARTY or short_slang or confirmed.search(nearby)
                       or _DEAL.search(context) or _REVIEW_ALONE.fullmatch(term)):
                     _add_suggestion(candidates, *hit.span(), "Неоднозначное слово или сленг")
 
@@ -412,7 +471,7 @@ def screen_lyrics(rows, memo, *, cancelled=None):
                 marks.append((*match.span(match.lastindex), "red"))
         for action in _PREPARATION.finditer(line):
             context = _context_for(line, *action.span())
-            if _has_linked_cue(line, action, confirmed):
+            if not (_CAUTION_CONTEXT.search(context) or _MEDICAL.search(context)) and _has_linked_cue(line, action, confirmed):
                 marks.append((*action.span(), "red"))
             elif not (_COOKING.search(context) or _EVERYDAY_PREPARATION.search(context) or _MEDICAL.search(context)):
                 if (_has_linked_cue(line, action, _UNSPECIFIED_OBJECT)
@@ -429,7 +488,7 @@ def screen_lyrics(rows, memo, *, cancelled=None):
         for cue in (*_USE.finditer(line), *_TRAFFIC.finditer(line), *_EFFECT.finditer(line)):
             context = _context_for(line, *cue.span())
             effect = bool(_EFFECT.fullmatch(cue.group()))
-            if (_SOBER_EFFECT.search(context) or _MEDICAL.search(context)
+            if (_SOBER_EFFECT.search(context) or _CAUTION_CONTEXT.search(context) or _MEDICAL.search(context)
                 or (_SMOKE.fullmatch(cue.group()) and _TOBACCO.search(context))
                 or (_TRAFFIC.fullmatch(cue.group()) and _COOKING.search(context))):
                 continue
@@ -443,26 +502,37 @@ def screen_lyrics(rows, memo, *, cancelled=None):
                 context = _context_for(line, *hit.span())
                 if _MEDICAL.search(context) or _VEHICLE.search(context) or _LITERAL.search(context) or _NAME.search(context):
                     continue
-                if confirmed.fullmatch(hit.group()):
+                if any(pattern.fullmatch(hit.group()) for pattern in (confirmed, _PERK_SHORT, _PERCOCET)):
                     continue
                 if not (_USE.search(context) or _DEAL.search(context) or _POTENCY.search(context)):
                     continue
                 if " " in hit.group() or (confirmed.search(context) and _POTENCY.search(context)):
                     _add_suggestion(candidates, *hit.span(), "Словарный вариант в наркотическом контексте")
 
+        for hit in _SPELLED_WORD.finditer(line):
+            token = _normalize("".join(_WORD.findall(hit.group())))
+            if any(pattern.fullmatch(token) for pattern in (confirmed, _DISTINCT_SLANG, _PERCOCET)):
+                marks.append((*hit.span(), "red"))
+
         for hit in _WORD.finditer(line):
             if any(_overlap(mark, hit.span()) for mark in marks):
                 continue
             term = _close_term(hit.group())
             if term:
-                _add_suggestion(candidates, *hit.span(), f"Похоже на «{term}»")
+                normalized = _normalize(hit.group())
+                if term == normalized or _has_linked_cue(line, hit, _USE) or _has_linked_cue(line, hit, _SWALLOW):
+                    marks.append((*hit.span(), "red"))
+                else:
+                    _add_suggestion(candidates, *hit.span(), f"Похоже на «{term}»")
 
         # A confirmed match takes precedence over an ambiguous reading of the same text.
         red_marks = tuple(marks)
         for (start, end), reason in sorted(candidates.items()):
-            if any(_overlap(mark, (start, end)) for mark in red_marks):
+            overlaps_red = any(_overlap(mark, (start, end)) for mark in red_marks)
+            if overlaps_red and (start, end) not in editorial:
                 continue
-            marks.append((start, end, "yellow"))
+            if not overlaps_red:
+                marks.append((start, end, "yellow"))
             suggestions.append({"line": index + 1, "text": line[start:end], "reason": reason})
         marks_by_line.append(_merge_marks(marks))
     return marks_by_line, suggestions

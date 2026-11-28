@@ -51,7 +51,7 @@ from fastapi.middleware.cors import CORSMiddlewarefrom pydantic import BaseMode
 
 from lyrics_parser import DocxLyricsError, UniversalLyricsParser
 from ttml_engine import TTMLEngine
-from syllable_aligner import SyllableAligner
+from syllable_aligner import SyllableAligner, alignment_phase, report_alignment_phase
 
 # ─── Setup ────────────────────────────────────────────────────────────────────
 
@@ -357,12 +357,20 @@ async def export_lrc(request: Request):
     )
 
 
+def _audio_filename_metadata(stem: str) -> tuple[str, str]:
+    name = re.sub(r"^\d+[\s._-]+", "", stem.strip()) or stem
+    parts = re.split(r"\s+[-–—]\s+", name, maxsplit=1)
+    artist, title = parts if len(parts) == 2 else ("", name)
+    title = re.sub(r"^«(.+)»$", r"\1", title.strip())
+    return title, artist.strip()
+
+
 def _extract_audio_metadata(file_path: str) -> dict:
     meta = {"title": "", "artist": "", "album": "", "track": 1, "duration": 0.0}
     try:
         import mutagen
         audio = mutagen.File(file_path, easy=True)
-        if audio:
+        if audio is not None:
             if hasattr(audio, "info") and hasattr(audio.info, "length"):
                 meta["duration"] = round(audio.info.length, 3)
             meta["title"] = (audio.get("title") or [""])[0]
@@ -433,8 +441,9 @@ async def upload_audio_files(files: list[UploadFile] = File(...)):
         stem          = a_info["stem"]
 
         tag_meta = _extract_audio_metadata(track_path)
-        title = tag_meta["title"] or re.sub(r"^\d+[\s._-]+", "", stem).strip() or stem
-        artist = tag_meta["artist"] or ""
+        filename_title, filename_artist = _audio_filename_metadata(stem)
+        title = tag_meta["title"] or filename_title
+        artist = tag_meta["artist"] or filename_artist
         album = tag_meta["album"] or ""
         track_nr = tag_meta["track"] or (idx + 1)
         duration = tag_meta["duration"]
@@ -647,8 +656,9 @@ async def upload_album(files: list[UploadFile] = File(...)):
         norm_stem     = re.sub(r"^\d+[\s._-]+", "", stem_lower).strip()
 
         tag_meta = _extract_audio_metadata(track_path)
-        title = tag_meta["title"] or re.sub(r"^\d+[\s._-]+", "", stem).strip() or stem
-        artist = tag_meta["artist"] or ""
+        filename_title, filename_artist = _audio_filename_metadata(stem)
+        title = tag_meta["title"] or filename_title
+        artist = tag_meta["artist"] or filename_artist
         album = tag_meta["album"] or ""
         track_nr = tag_meta["track"] or (idx + 1)
         duration = tag_meta["duration"]
@@ -1070,37 +1080,45 @@ async def autosave_project(project_id: str, request: Request):
 
 
 
-def _track_audio_path(track: dict) -> Optional[str]:    file_id = track.get("fileId", "")    for ext in ALLOWED_EXTS:        path = Path(f"uploads/{file_id}{ext}")        if path.is_file():            return str(path)    saved_path = track.get("path")    return saved_path if saved_path and Path(saved_path).is_file() else Noneclass TimelineRecheck(BaseModel):    track_id: str    anchor: float = Field(ge=0, allow_inf_nan=False)    from_start: bool    language: str = Field(min_length=2, max_length=16)    lines: list[str] = Field(min_length=1)def _recheck_timeline(audio_path: str, request: TimelineRecheck, use_vocals: bool, *, scratch_dir=None) -> list[dict]:    ffmpeg_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"    bundled = Path(__file__).resolve().parent / "ffmpeg" / "bin" / ffmpeg_name    with TemporaryDirectory(dir=scratch_dir) as folder:        clip = str(Path(folder) / "vocals.wav")        if os.environ.get("PANDA_LIGHTWEIGHT") == "1":            from faster_whisper.audio import decode_audio            import soundfile            sample_rate = 16000            decoded = decode_audio(audio_path, sampling_rate=sample_rate)            soundfile.write(clip, decoded[round(request.anchor * sample_rate):], sample_rate)        else:            subprocess.run([                str(bundled) if bundled.is_file() else "ffmpeg",                "-nostdin", "-v", "error", "-ss", str(request.anchor), "-i", audio_path,                "-vn", "-ac", "1", "-ar", "16000", clip,            ], check=True, capture_output=True)        aligned = SyllableAligner.align_raw_lines_to_audio(            clip, request.lines, language=request.language, refine_vocal_tails=use_vocals,            matched_only=True, fixed_first_start=request.from_start, prefer_local_turbo=True,        )    offset_ms = round(request.anchor * 1000)    suggestions = []    for line in aligned["lines"]:        for syllable in line["rawSyllabi"] + line["adlibSyllabi"]:            syllable["time"] += offset_ms        suggestions.append({            "index": line["input_index"],            "start": (offset_ms + round(line["start"] * 1000)) / 1000,            "end": (offset_ms + round(line["end"] * 1000)) / 1000,            "rawSyllabi": line["rawSyllabi"],            "adlibSyllabi": line["adlibSyllabi"],        })    return suggestions@app.post("/api/project/{project_id}/recheck_timeline")async def recheck_project_timeline(project_id: str, data: TimelineRecheck, request: Request):    project = _get_project_data(project_id)    track = next((track for track in (project or {}).get("tracks", []) if track["id"] == data.track_id), None)    if track is None:        return JSONResponse({"error": "Трек не найден."}, status_code=404)    audio_path = _track_audio_path(track)    if not audio_path:        return JSONResponse({"error": "Аудиофайл не найден."}, status_code=404)    duration = track.get("duration") or 0    if (duration and data.anchor >= duration) or any(not line.strip() for line in data.lines):        return JSONResponse({"error": "Проверь отметку времени и текст строк для пересчёта."}, status_code=400)    vocals = track.get("vocalsPath")    use_vocals = bool(vocals and Path(vocals).is_file() and track.get("alignmentAudio") != "mix")    try:        suggestions = await _cancellable_worker(            request, _write_recheck_result, (vocals if use_vocals else audio_path, data, use_vocals),        )        if suggestions is None:            return Response(status_code=499)    except Exception:        logger.exception("Could not recheck the timeline")        return JSONResponse({"error": "Не удалось перепроверить тайминги. Можно повторить попытку."}, status_code=500)    return {"suggestions": suggestions}def _precise_alignment(audio_path, align_audio_path, user_lines, language, whisper_model):
-    lightweight = os.environ.get("PANDA_LIGHTWEIGHT") == "1"
-    attempts = [(align_audio_path, "large-v3-turbo" if lightweight and align_audio_path != audio_path else whisper_model)]
-    attempts.extend([(audio_path, whisper_model), (align_audio_path, whisper_model), (audio_path, "large-v3-turbo")])
-    best = None
-    best_score = (-1, -1)
-    source = audio_path
-    for candidate_audio, model in dict.fromkeys(attempts):
-        result = SyllableAligner.align_raw_lines_to_audio(
-            candidate_audio, user_lines, language=language, whisper_model=model,
-            refine_vocal_tails=candidate_audio != audio_path,
-        )
+def _track_audio_path(track: dict) -> Optional[str]:    file_id = track.get("fileId", "")    for ext in ALLOWED_EXTS:        path = Path(f"uploads/{file_id}{ext}")        if path.is_file():            return str(path)    saved_path = track.get("path")    return saved_path if saved_path and Path(saved_path).is_file() else Noneclass TimelineRecheck(BaseModel):    track_id: str    anchor: float = Field(ge=0, allow_inf_nan=False)    from_start: bool    language: str = Field(min_length=2, max_length=16)    lines: list[str] = Field(min_length=1)def _recheck_timeline(audio_path: str, request: TimelineRecheck, model=None, *, scratch_dir=None) -> list[dict]:    ffmpeg_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"    bundled = Path(__file__).resolve().parent / "ffmpeg" / "bin" / ffmpeg_name    with TemporaryDirectory(dir=scratch_dir) as folder:        clip = str(Path(folder) / "vocals.wav")        if os.environ.get("PANDA_LIGHTWEIGHT") == "1":            from faster_whisper.audio import decode_audio            import soundfile            sample_rate = 16000            decoded = decode_audio(audio_path, sampling_rate=sample_rate)            soundfile.write(clip, decoded[round(request.anchor * sample_rate):], sample_rate)        else:            subprocess.run([                str(bundled) if bundled.is_file() else "ffmpeg",                "-nostdin", "-v", "error", "-ss", str(request.anchor), "-i", audio_path,                "-vn", "-ac", "1", "-ar", "16000", clip,            ], check=True, capture_output=True)        model = "base" if os.environ.get("PANDA_LOW_MEMORY") == "1" else (model or "large-v3-turbo")
+        aligned = SyllableAligner.align_known_lyrics_to_mix(clip, request.lines, request.language, model)    offset_ms = round(request.anchor * 1000)    suggestions = []    for index, line in enumerate(aligned["lines"]):
+        if line["end"] <= line["start"]:
+            continue
+        if index == 0 and request.from_start:
+            line["start"] = 0
+        for syllable in line["rawSyllabi"] + line["adlibSyllabi"]:            syllable["time"] += offset_ms        suggestions.append({            "index": index,
+            "estimatedTiming": line.get("estimatedTiming", False),
+            "start": (offset_ms + round(line["start"] * 1000)) / 1000,            "end": (offset_ms + round(line["end"] * 1000)) / 1000,            "rawSyllabi": line["rawSyllabi"],            "adlibSyllabi": line["adlibSyllabi"],        })    return suggestions@app.post("/api/project/{project_id}/recheck_timeline")async def recheck_project_timeline(project_id: str, data: TimelineRecheck, request: Request):    project = _get_project_data(project_id)    track = next((track for track in (project or {}).get("tracks", []) if track["id"] == data.track_id), None)    if track is None:        return JSONResponse({"error": "Трек не найден."}, status_code=404)    audio_path = _track_audio_path(track)    if not audio_path:        return JSONResponse({"error": "Аудиофайл не найден."}, status_code=404)    duration = track.get("duration") or 0    if (duration and data.anchor >= duration) or any(not line.strip() for line in data.lines):        return JSONResponse({"error": "Проверь отметку времени и текст строк для пересчёта."}, status_code=400)    vocals = track.get("vocalsPath")    use_vocals = bool(vocals and Path(vocals).is_file() and track.get("alignmentAudio") != "mix")
+    model = (track.get("lyrics") or {}).get("meta", {}).get("whisperModel")
+    if model not in ("large-v3", "large-v3-turbo", "small", "tiny", "base"):
+        model = None    try:        suggestions = await _cancellable_worker(            request, _write_recheck_result, (vocals if use_vocals else audio_path, data, model),        )        if suggestions is None:            return Response(status_code=499)    except Exception:        logger.exception("Could not recheck the timeline")        return JSONResponse({"error": "Не удалось перепроверить тайминги. Можно повторить попытку."}, status_code=500)    return {"suggestions": suggestions}def _precise_alignment(audio_path, align_audio_path, user_lines, language, whisper_model):
+    # Keep the mix as a candidate: separation can remove or blur part of the voice.
+    best, source, best_score = None, audio_path, (-1, -1)
+    for candidate_audio in dict.fromkeys((audio_path, align_audio_path)):
+        result = SyllableAligner.align_known_lyrics_to_mix(candidate_audio, user_lines, language, whisper_model)
         meta = result["meta"]
-        score = (meta["matchedLineCount"], meta.get("exactWordMatches", 0))
+        score = (meta["matchedLineCount"], meta.get("whisperAnchorCount", 0))
         if score > best_score:
             best, source, best_score = result, candidate_audio, score
-        if score[0] == len(user_lines):
-            break
+    best["meta"]["comparedAudioSources"] = 1 if audio_path == align_audio_path else 2
     return best, source
 
 
 def _align_track_result(target_track, audio_path, has_line_timestamps, user_lines,
-                        language, use_whisper, whisper_model, uvr_model_id, quality=False, *, scratch_dir=None):
+                        language, use_whisper, whisper_model, uvr_model_id, quality=False, mix_only=False, *, scratch_dir=None):
     directml_vocals = os.environ.get("PANDA_VOCAL_DIRECTML") == "1"
     mac_vocals = quality and os.environ.get("PANDA_MAC_VOCALS") == "1"
+    if quality:
+        if os.environ.get("PANDA_LOW_MEMORY") != "1":
+            whisper_model = "large-v3"
+        elif whisper_model == "base":
+            whisper_model = os.environ.get("PANDA_MAC_QUALITY_WHISPER_MODEL", whisper_model)
     align_audio_path = audio_path
     cached_vocals = target_track.get("vocalsPath")
-    if cached_vocals and Path(cached_vocals).exists():
+    if not mix_only and cached_vocals and Path(cached_vocals).exists():
         print(f"[AI Studio Syllables] Verwende gecachtes Acapella: {cached_vocals}", flush=True)
         align_audio_path = cached_vocals
-    elif os.environ.get("PANDA_LIGHTWEIGHT") != "1" or directml_vocals or mac_vocals:
+    elif not mix_only and (os.environ.get("PANDA_LIGHTWEIGHT") != "1" or directml_vocals or mac_vocals):
         try:
             print(f"[AI Studio Syllables] Schritt 1/2: Isoliere Gesangsspur (UVR-MDX-Net) fuer Silben-Erkennung...", flush=True)
             job_id = str(uuid.uuid4())
@@ -1129,14 +1147,16 @@ def _align_track_result(target_track, audio_path, has_line_timestamps, user_line
             raw_aligned, align_audio_path = _precise_alignment(
                 audio_path, align_audio_path, user_lines, language or "en", whisper_model or "base",
             )
-            if raw_aligned["meta"]["matchedLineCount"] == 0:
-                return target_track
+        elif mix_only:
+            raw_aligned = SyllableAligner.align_known_lyrics_to_mix(
+                audio_path, user_lines, language, whisper_model or "large-v3-turbo",
+            )
         else:
             raw_aligned = SyllableAligner.align_raw_lines_to_audio(
                 audio_path=align_audio_path, user_lines=user_lines, language=language or "en",
                 whisper_model=whisper_model or "base", refine_vocal_tails=align_audio_path != audio_path,
             )
-        if directml_vocals and not quality:
+        if directml_vocals and not quality and not mix_only:
             if align_audio_path != audio_path and raw_aligned["meta"]["matchedLineCount"] == 0:
                 logger.info("No lyrics matched on the vocal stem. Retrying alignment on the original mix.")
                 raw_aligned = SyllableAligner.align_raw_lines_to_audio(
@@ -1156,16 +1176,33 @@ def _align_track_result(target_track, audio_path, has_line_timestamps, user_line
         }
         target_track["unplacedLines"] = []
 
-    if directml_vocals or quality:
+    if directml_vocals or quality or mix_only:
         target_track["alignmentAudio"] = "vocals" if align_audio_path != audio_path else "mix"
     target_track["lyrics"] = aligned_lyrics
-    target_track["status"] = "syllable_synced"
+    if (quality or mix_only) and any(line["end"] <= line["start"] for line in aligned_lyrics["lines"]):
+        target_track["status"] = "raw_lyrics"
+    else:
+        target_track["status"] = "syllable_synced"
     return target_track
 
 
 def _write_alignment_result(output, args):
-    result = _align_track_result(*args, scratch_dir=Path(output).parent)
-    Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    folder = Path(output).parent
+    def notify(phase):
+        pending = folder / "phase.tmp"
+        try:
+            pending.write_text(phase, encoding="ascii")
+            pending.replace(folder / "phase")
+        except OSError:
+            # On Windows, the status request can briefly hold the old file open.
+            pass
+
+    token = alignment_phase.set(notify)
+    try:
+        result = _align_track_result(*args, scratch_dir=folder)
+        Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    finally:
+        alignment_phase.reset(token)
 
 
 def _write_recheck_result(output, args):
@@ -1173,13 +1210,18 @@ def _write_recheck_result(output, args):
     Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
-async def _cancellable_worker(request, target, args):
+alignment_workers = {}
+
+
+async def _cancellable_worker(request, target, args, *, project_id=None):
     with TemporaryDirectory(dir=Path("uploads").resolve()) as folder:
         output = Path(folder) / "result.json"
         worker = multiprocessing.get_context("spawn").Process(
             target=target, args=(str(output), args), daemon=True,
         )
         worker.start()
+        if project_id:
+            alignment_workers[project_id] = output.parent
         try:
             while worker.is_alive():
                 if await request.is_disconnected():
@@ -1191,10 +1233,38 @@ async def _cancellable_worker(request, target, args):
                 raise RuntimeError("Alignment worker failed")
             return json.loads(output.read_text(encoding="utf-8"))
         finally:
+            if project_id and alignment_workers.get(project_id) == output.parent:
+                alignment_workers.pop(project_id, None)
             if worker.is_alive():
                 worker.terminate()
             await run_in_threadpool(worker.join)
             worker.close()
+
+
+@app.post("/api/project/{project_id}/reuse_audio")
+async def reuse_project_audio(project_id: str):
+    previous = _get_project_data(project_id)
+    tracks = (previous or {}).get("tracks", [])
+    if len(tracks) != 1 or not _track_audio_path(tracks[0]):
+        return JSONResponse({"error": "Аудио проекта недоступно. Выбери аудиофайл заново."}, status_code=404)
+    source = tracks[0]
+    fields = ("id", "trackNumber", "filename", "fileId", "title", "artist", "duration",
+              "audioUrl", "path", "vocalsPath", "vocalsUrl")
+    track = {key: source[key] for key in fields if key in source}
+    track.update(lyrics={"meta": {}, "lines": []}, status="empty", inputFormat="none")
+    new_id = str(uuid.uuid4())
+    projects[new_id] = {"id": new_id, "title": previous["title"], "artist": previous.get("artist", ""), "tracks": [track]}
+    return {"project_id": new_id}
+
+
+@app.get("/api/project/{project_id}/alignment_progress")
+async def alignment_progress(project_id: str):
+    folder = alignment_workers.get(project_id)
+    try:
+        phase = (folder / "phase").read_text(encoding="ascii") if folder else None
+    except OSError:
+        phase = None
+    return JSONResponse({"phase": phase}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/project/{project_id}/align_track")
@@ -1267,10 +1337,11 @@ async def align_project_track(project_id: str, request: Request):
     print(f"[AI Studio] Mode: {mode.upper()} | Language: {language} | Whisper: {use_whisper}", flush=True)
 
     args = (target_track, audio_path, has_line_timestamps, user_lines,
-            language, use_whisper, whisper_model, uvr_model_id, data.get("quality", mode == "studio_ai") is True)
+            language, use_whisper, whisper_model, uvr_model_id,
+            data.get("quality", mode == "studio_ai") is True, data.get("mix_only", False) is True)
     if data.get("cancellable") is True:
         try:
-            aligned_track = await _cancellable_worker(request, _write_alignment_result, args)
+            aligned_track = await _cancellable_worker(request, _write_alignment_result, args, project_id=project_id)
         except Exception:
             logger.exception("Could not align the studio track")
             return JSONResponse({"error": "Не удалось синхронизировать трек."}, status_code=500)
@@ -2068,12 +2139,14 @@ def _run_vocal_separation(job_id: str, audio_path: str, uvr_model_id: str, *, sc
         try:
             _set(job_id, status="separating", progress=25, message="Isolating vocals…")
             return separate_vocals(
-                str(Path(audio_path).resolve()), model_file, Path("uploads").resolve(), scratch_dir=scratch_dir,
+                str(Path(audio_path).resolve()), model_file, Path("uploads").resolve(),
+                scratch_dir=scratch_dir, phase=report_alignment_phase,
             )
         except Exception:
             logger.exception("Vocal separation failed. Continuing with the original mix.")
             _set(job_id, message="Vocal separation failed. Continuing with the original mix.")
             return audio_path
+    report_alignment_phase("vocal_model")
     stem_key   = model_info["vocals_stem"]   # e.g. "Vocals" or "vocals"
     abs_audio_path = str(Path(audio_path).resolve())
 
@@ -2117,6 +2190,7 @@ def _run_vocal_separation(job_id: str, audio_path: str, uvr_model_id: str, *, sc
         )
         sep.load_model(model_filename=model_file)
 
+        report_alignment_phase("separating")
         _set(job_id, status="separating", progress=25,
              message=f"Isolating vocals with '{uvr_model_id}'...")
 

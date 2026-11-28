@@ -8,6 +8,7 @@ Modified 2026-11-27 to import DOCX files as untimed lyrics.
 
 import re
 import json
+from unicodedata import normalize
 import xml.etree.ElementTree as ET
 from io import BytesIO
 from pathlib import Path
@@ -17,6 +18,15 @@ from zlib import error as ZipDecompressionError
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as safe_xml_fromstring
+
+from genius_formatter import HEADER, LYRIC_TITLE, PERFORMER_LIST, SECTION_PREFIX
+
+
+def normalized_lyric_rows(text: str) -> list[str]:
+    text = normalize("NFC", text).translate({
+        0xFEFF: None, 0x200B: None, 0x00AD: None, 0x00A0: " ", 0x202F: " ", 9: " ",
+    })
+    return [re.sub(r"[\x00-\x08\x0e-\x1f]", "", line).strip() for line in text.strip().splitlines()]
 
 
 class DocxLyricsError(ValueError):
@@ -77,8 +87,12 @@ class UniversalLyricsParser:
             return cls.parse_docx(content)
 
         if isinstance(content, bytes):
-            # Try utf-8, fallback to latin-1 / gbk
-            for enc in ["utf-8-sig", "utf-8", "gb18030", "latin-1"]:
+            encodings = ["utf-8-sig", "gb18030", "latin-1"]
+            if content.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+                encodings.insert(0, "utf-32")
+            elif content.startswith((b"\xff\xfe", b"\xfe\xff")):
+                encodings.insert(0, "utf-16")
+            for enc in encodings:
                 try:
                     text = content.decode(enc)
                     break
@@ -768,10 +782,11 @@ class UniversalLyricsParser:
         meta = {"source": "plain", "schemaVersion": 2, "timingType": "Line"}
         lines: List[Dict[str, Any]] = []
 
-        raw_lines = [l.strip() for l in text.splitlines() if l.strip()]
+        raw_lines = [line for line in normalized_lyric_rows(text) if line]
         for l in raw_lines:
-            # Skip section headers like [Verse 1] if desired or treat as plain lines
-            if re.match(r"^\[(Verse|Chorus|Bridge|Outro|Intro|Hook)[^\]]*\]$", l, re.IGNORECASE):
+            header = HEADER.fullmatch(l)
+            if ((header and SECTION_PREFIX.fullmatch(header[1]))
+                    or LYRIC_TITLE.fullmatch(l) or PERFORMER_LIST.fullmatch(l)):
                 continue
             main_text, adlib_text = _extract_adlib_from_text(l)
             lines.append({

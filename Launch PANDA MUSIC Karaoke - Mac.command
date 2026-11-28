@@ -53,7 +53,7 @@ fi
 export PANDA_LIGHTWEIGHT=1
 if [ "$ram_mib" -lt 6144 ]; then export PANDA_LOW_MEMORY=1; fi
 if [ "$platform" = Darwin-arm64 ] && [ "$ram_mib" -ge 12288 ]; then
-    export PANDA_CPU_WHISPER_MODEL=small
+    export PANDA_MAC_QUALITY_WHISPER_MODEL=small
 fi
 if [ "$ram_mib" -lt 12288 ]; then
     export PANDA_COMPACT_TEXT=1

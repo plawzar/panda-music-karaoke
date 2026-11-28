@@ -14,18 +14,27 @@ import math
 import struct
 import pyphen
 import difflib
+from contextvars import ContextVar
 import numpy as np
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 
 from lyrics_parser import UniversalLyricsParser, _extract_adlib_from_text
 
+alignment_phase = ContextVar("alignment_phase", default=None)
+
+
+def report_alignment_phase(phase):
+    callback = alignment_phase.get()
+    if callback is not None:
+        callback(phase)
+
 # In-memory Model Caches for zero-reload fast inference
 _WHISPERX_MODEL_CACHE: Dict[Tuple[str, str, str, str], Any] = {}
 _WHISPERX_ALIGN_CACHE: Dict[Tuple[str, str], Any] = {}
 _STANDARD_WHISPER_CACHE: Dict[Tuple[str, str], Any] = {}
-_CPU_WHISPER_MODEL: Any = None
-_CPU_WHISPER_MODEL_NAME: Optional[str] = None
+_DIRECT_WHISPER_MODEL: Any = None
+_DIRECT_WHISPER_KEY: Optional[Tuple[str, str]] = None
 
 
 # Language mapping for Pyphen hyphenation dictionaries
@@ -540,28 +549,60 @@ def syllabify_line(
     return syllabi
 
 
+def _crop_generated_spans(spans, first_ms, last_ms):
+    cropped = []
+    for span in spans:
+        start = max(first_ms, round(span["time"]))
+        end = min(last_ms, round(span["time"] + span["duration"]))
+        if end <= start:
+            return []
+        cropped.append({**span, "time": start, "duration": end - start})
+    return cropped
+
+
 class SyllableAligner:
     """Aligns audio with existing or new lyrics down to the syllable level."""
 
     @staticmethod
-    def _run_cpu_whisper(audio_path: str, language: str, whisper_model: str) -> List[Dict[str, Any]]:
+    def _run_unfiltered_whisper(audio_path: str, language: str, whisper_model: str, *, device="cpu",
+                                independent=False, initial_prompt=None) -> List[Dict[str, Any]]:
         from faster_whisper import WhisperModel
 
-        global _CPU_WHISPER_MODEL, _CPU_WHISPER_MODEL_NAME
-        if whisper_model == "base":
+        global _DIRECT_WHISPER_MODEL, _DIRECT_WHISPER_KEY
+        if device == "cpu" and whisper_model == "base":
             if os.environ.get("PANDA_LOW_MEMORY") == "1":
                 whisper_model = "tiny"
             elif os.environ.get("PANDA_CPU_WHISPER_MODEL") == "small":
                 whisper_model = "small"
-        if _CPU_WHISPER_MODEL is None or _CPU_WHISPER_MODEL_NAME != whisper_model:
-            _CPU_WHISPER_MODEL = None
+        compute_type = "float16" if device == "cuda" else "int8"
+        cache_key = (whisper_model, device)
+        if _DIRECT_WHISPER_MODEL is None or _DIRECT_WHISPER_KEY != cache_key:
+            report_alignment_phase("speech_model")
+            _DIRECT_WHISPER_MODEL = None
             threads = max(1, min(6, (os.cpu_count() or 2) - 1))
-            _CPU_WHISPER_MODEL = WhisperModel(whisper_model, device="cpu", compute_type="int8", cpu_threads=threads)
-            _CPU_WHISPER_MODEL_NAME = whisper_model
+            try:
+                _DIRECT_WHISPER_MODEL = WhisperModel(
+                    whisper_model, device=device, compute_type=compute_type, cpu_threads=threads,
+                )
+            except OSError as error:
+                if whisper_model != "large-v3" or getattr(error, "winerror", None) != 1314:
+                    raise
+                from faster_whisper.utils import download_model
+                from huggingface_hub.constants import HF_HOME
 
-        print(f"[faster-whisper] CPU int8 · {whisper_model}", flush=True)
-        segments, _ = _CPU_WHISPER_MODEL.transcribe(
+                directory = Path(HF_HOME) / "studio-models" / whisper_model
+                local_model = download_model(whisper_model, output_dir=str(directory))
+                _DIRECT_WHISPER_MODEL = WhisperModel(
+                    local_model, device=device, compute_type=compute_type, cpu_threads=threads,
+                )
+            _DIRECT_WHISPER_KEY = cache_key
+
+        print(f"[faster-whisper] {device.upper()} {compute_type} · {whisper_model} · VAD off", flush=True)
+        report_alignment_phase("recognizing")
+        segments, _ = _DIRECT_WHISPER_MODEL.transcribe(
             audio_path, language=language, word_timestamps=True, beam_size=3, vad_filter=False,
+            condition_on_previous_text=not independent, initial_prompt=initial_prompt,
+            temperature=0.0 if independent else (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
         )
         return [
             {"word": word.word.strip(), "start": word.start, "end": word.end, "score": word.probability, "chars": []}
@@ -569,6 +610,17 @@ class SyllableAligner:
             for word in segment.words or []
             if word.word.strip()
         ]
+
+    @classmethod
+    def _run_mix_transcription(cls, audio_path, language, whisper_model, **options):
+        if os.environ.get("PANDA_LIGHTWEIGHT") != "1":
+            try:
+                from ctranslate2 import get_cuda_device_count
+                if get_cuda_device_count():
+                    return cls._run_unfiltered_whisper(audio_path, language, whisper_model, device="cuda", **options)
+            except (ImportError, OSError, RuntimeError) as error:
+                print(f"[faster-whisper] CUDA unavailable, retrying mix on CPU: {error}", flush=True)
+        return cls._run_unfiltered_whisper(audio_path, language, whisper_model, **options)
 
     @classmethod
     def _run_whisperx_pipeline(
@@ -582,7 +634,7 @@ class SyllableAligner:
         Returns words with acoustic timestamps and character-level boundaries.
         """
         if os.environ.get("PANDA_LIGHTWEIGHT") == "1":
-            return cls._run_cpu_whisper(audio_path, language, whisper_model)
+            return cls._run_unfiltered_whisper(audio_path, language, whisper_model)
 
         try:
             return cls._run_phoneme_alignment(audio_path, language, whisper_model)
@@ -591,7 +643,7 @@ class SyllableAligner:
         # Leave the exception handler before inference so failed GPU tensors can be released.
         _WHISPERX_MODEL_CACHE.clear()
         _WHISPERX_ALIGN_CACHE.clear()
-        return cls._run_cpu_whisper(audio_path, language, whisper_model)
+        return cls._run_unfiltered_whisper(audio_path, language, whisper_model)
 
     @staticmethod
     def _run_phoneme_alignment(audio_path: str, language: str, whisper_model: str) -> List[Dict[str, Any]]:
@@ -612,12 +664,14 @@ class SyllableAligner:
             print(f"\n[WhisperX Ultra] Initialisiere CTranslate2 ('{whisper_model}', Device: {device})...", flush=True)
             asr_opts = {"temperatures": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0], "compression_ratio_threshold": 2.4}
             vad_opts = {"chunk_size": 30, "vad_onset": 0.500, "vad_offset": 0.363}
+            report_alignment_phase("speech_model")
             model = whisperx.load_model(whisper_model, device, compute_type=compute_type, language=language,
                                         asr_options=asr_opts, vad_options=vad_opts)
             # Some local CTranslate2 snapshots omit preprocessor_config.json.
             model.model.feat_kwargs.setdefault("feature_size", model.model.model.n_mels)
             _WHISPERX_MODEL_CACHE[cache_key] = model
 
+        report_alignment_phase("recognizing")
         audio = whisperx.load_audio(audio_path)
         print(f"[WhisperX Ultra] Transkribiere Acapella mit VAD...", flush=True)
         result = model.transcribe(audio, batch_size=batch_size, chunk_size=30)
@@ -629,6 +683,7 @@ class SyllableAligner:
         else:
             print(f"[WhisperX Wav2Vec2] Lade phonetisches CTC-Alignment-Modell fuer Sprache '{language}'...", flush=True)
             try:
+                report_alignment_phase("speech_model")
                 model_a, metadata = whisperx.load_align_model(language_code=language, device=device)
                 _WHISPERX_ALIGN_CACHE[align_cache_key] = (model_a, metadata)
             except Exception as e:
@@ -637,6 +692,7 @@ class SyllableAligner:
 
         if model_a is not None:
             try:
+                report_alignment_phase("aligning")
                 aligned_res = whisperx.align(result.get("segments", []), model_a, metadata, audio, device, return_char_alignments=True)
                 segments = aligned_res.get("segments", [])
             except Exception as e:
@@ -738,11 +794,13 @@ class SyllableAligner:
                 try:
                     import whisper
                     print(f"[Whisper] Lade Modell '{whisper_model}'...", flush=True)
+                    report_alignment_phase("speech_model")
                     model = whisper.load_model(whisper_model)
                     opts: Dict[str, Any] = {"word_timestamps": True, "verbose": False, "compression_ratio_threshold": 2.4}
                     if lang_code:
                         opts["language"] = lang_code
                     print(f"[Whisper] Transkribiere & extrahiere Wort-Timestamps aus: {audio_path}...", flush=True)
+                    report_alignment_phase("recognizing")
                     res = model.transcribe(audio_path, **opts)
                     for seg in res.get("segments", []):
                         for w in seg.get("words", []):
@@ -851,6 +909,97 @@ class SyllableAligner:
         }
 
     @classmethod
+    def align_known_lyrics_to_mix(cls, audio_path, user_lines, language, whisper_model):
+        """Use transcription for landmarks, then time the known words in gaps on the original audio."""
+        from faster_whisper.audio import decode_audio
+        from whisper_lyrics_alignment import (audio_activity, estimate_remaining_times, extend_reference_alignment,
+                                              guard_acoustic_ranges, suspicious_anchors)
+
+        language = (language or "en").lower().split("-")[0]
+        user_lines = [line.strip() for line in user_lines if line.strip()]
+
+        def anchor_with(**options):
+            words = cls._run_mix_transcription(audio_path, language, whisper_model, independent=True, **options)
+            return cls.align_raw_lines_to_audio(
+                audio_path, user_lines, language, whisper_model, recognized_words=words,
+                leave_unmatched_untimed=True,
+            )
+
+        try:
+            plain = anchor_with()
+        except (ImportError, OSError, RuntimeError) as error:
+            print(f"[faster-whisper] Could not transcribe the original mix: {error}", flush=True)
+            return cls.align_raw_lines_to_audio(
+                audio_path, user_lines, language, whisper_model, recognized_words=[],
+                leave_unmatched_untimed=True,
+            )
+        audio = decode_audio(audio_path, sampling_rate=16000)
+        activity = audio_activity(audio)
+        guard_acoustic_ranges(plain["lines"], activity)
+        prompted = plain
+        overlong = suspicious_anchors(plain["lines"])
+        plain_matches = sum(1 for line in plain["lines"] if line["end"] > line["start"])
+        if overlong or plain_matches < len(plain["lines"]):
+            # Condition only the extra hint pass on the reference text.
+            try:
+                prompted = anchor_with(initial_prompt=" ".join(user_lines))
+                guard_acoustic_ranges(prompted["lines"], activity)
+            except (OSError, RuntimeError, ValueError) as error:
+                print(f"[faster-whisper] Could not compute lyrics-guided hints: {error}", flush=True)
+
+        # One global match can jump between repeats and block every later line.
+        if prompted is not plain:
+            prompted_overlong = suspicious_anchors(prompted["lines"])
+            plain_score = (plain_matches - len(overlong), -len(overlong),
+                           plain["meta"]["exactWordMatches"])
+            prompted_matches = sum(1 for line in prompted["lines"] if line["end"] > line["start"])
+            prompted_score = (prompted_matches - len(prompted_overlong), -len(prompted_overlong),
+                              prompted["meta"]["exactWordMatches"])
+            # The text-guided pass may recover lines even when the first pass has no obvious stretch.
+            # Require agreement with several independent audio landmarks before adopting it wholesale.
+            agreed = sum(1 for original, guided in zip(plain["lines"], prompted["lines"])
+                         if original["end"] > original["start"] and guided["end"] > guided["start"]
+                         and abs(original["start"] - guided["start"]) <= .8)
+            recovered = (not prompted_overlong and agreed >= max(2, (plain_matches + 1) // 2)
+                         and prompted_matches - plain_matches >= max(2, (len(user_lines) + 4) // 5)
+                         and prompted["meta"]["exactWordMatches"] > plain["meta"]["exactWordMatches"])
+            if prompted_score > plain_score and (overlong or recovered):
+                plain, prompted = prompted, plain
+
+        # Neither pass may use a stretched match as a boundary for other lines.
+        for candidate in (plain, prompted):
+            for line in suspicious_anchors(candidate["lines"]):
+                line.update(start=0.0, end=0.0, rawSyllabi=[], adlibSyllabi=[])
+
+        report_alignment_phase("aligning")
+        try:
+            direct_count, anchor_count = extend_reference_alignment(
+                _DIRECT_WHISPER_MODEL, audio, user_lines, language, plain["lines"], prompted["lines"], activity,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"[faster-whisper] Direct lyric matching unavailable: {error}", flush=True)
+            direct_count = 0
+            anchor_count = sum(1 for line in plain["lines"] if line["end"] > line["start"])
+        guard_acoustic_ranges(plain["lines"], activity)
+        meta = plain["meta"]
+        meta["source"] = "whisper_reference_alignment"
+        if _DIRECT_WHISPER_KEY is not None:
+            meta["whisperModel"], meta["whisperDevice"] = _DIRECT_WHISPER_KEY
+        lines = plain["lines"]
+        matches = sum(1 for line in lines if line["end"] > line["start"])
+        too_sparse = len(lines) >= 8 and 0 < matches < (len(lines) + 4) // 5
+        if too_sparse and matches == 1:
+            for line in lines:
+                line.update(start=0.0, end=0.0, rawSyllabi=[], adlibSyllabi=[])
+            matches = 0
+        meta["matchedLineCount"] = matches
+        meta["directAlignmentCount"] = direct_count
+        meta["whisperAnchorCount"] = anchor_count
+        meta["insufficientAudioMatches"] = too_sparse
+        meta["estimatedLineCount"] = 0 if too_sparse else estimate_remaining_times(lines, len(audio) / 16000, activity)
+        return plain
+
+    @classmethod
     def align_raw_lines_to_audio(
         cls,
         audio_path: str,
@@ -862,6 +1011,9 @@ class SyllableAligner:
         matched_only: bool = False,
         fixed_first_start: bool = False,
         prefer_local_turbo: bool = False,
+        full_mix: bool = False,
+        leave_unmatched_untimed: bool = False,
+        recognized_words: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Global monotonic alignment of raw text lines against audio using WhisperX / Wav2Vec2 CTC.
@@ -876,13 +1028,17 @@ class SyllableAligner:
                 "lines": [],
             }
 
+        require_anchor = matched_only or leave_unmatched_untimed
+
         # 1. Acoustic word recognition with WhisperX (or Whisper fallback)
-        word_detections: List[Dict[str, Any]] = []
-        if Path(audio_path).exists():
+        word_detections: List[Dict[str, Any]] = recognized_words if recognized_words is not None else []
+        if recognized_words is None and Path(audio_path).exists():
             try:
-                if prefer_local_turbo:
+                if full_mix:
+                    word_detections = cls._run_mix_transcription(audio_path, lang_code, whisper_model)
+                elif prefer_local_turbo:
                     word_detections = cls._try_local_turbo(audio_path, lang_code)
-                if not word_detections:
+                if not word_detections and not full_mix:
                     word_detections = cls._run_whisperx_pipeline(audio_path, language=lang_code, whisper_model=whisper_model)
             except Exception as ex_wx:
                 print(f"[WhisperX Fallback to Whisper] {ex_wx}", flush=True)
@@ -894,6 +1050,7 @@ class SyllableAligner:
                         model = _STANDARD_WHISPER_CACHE[cache_key]
                     else:
                         print(f"[Whisper] Lade Modell '{whisper_model}'...", flush=True)
+                        report_alignment_phase("speech_model")
                         model = whisper.load_model(whisper_model)
                         _STANDARD_WHISPER_CACHE[cache_key] = model
 
@@ -901,6 +1058,7 @@ class SyllableAligner:
                     if lang_code:
                         opts["language"] = lang_code
                     print(f"[Whisper] Transkribiere & extrahiere Wort-Timestamps aus: {audio_path}...", flush=True)
+                    report_alignment_phase("recognizing")
                     res = model.transcribe(audio_path, **opts)
                     for seg in res.get("segments", []):
                         for w in seg.get("words", []):
@@ -914,6 +1072,7 @@ class SyllableAligner:
                 except Exception as ex:
                     print(f"[Whisper Error] {ex}", flush=True)
 
+        report_alignment_phase("aligning")
         num_lines = len(cleaned_raw_lines)
 
         # 2. Extract clean main text & ad-libs for all lines
@@ -1004,7 +1163,7 @@ class SyllableAligner:
             for l_idx in range(num_lines):
                 pairs = sorted(set(line_matched_pairs[l_idx]), key=lambda x: x[0])
                 n_toks = len(line_tokens_list[l_idx])
-                if matched_only and len(pairs) * 2 < n_toks:
+                if require_anchor and len(pairs) * 2 < n_toks:
                     continue
                 if pairs and (n_toks <= 2 or len(pairs) >= 2 or (len(pairs) / max(1, n_toks)) >= 0.25):
                     first_off, first_a = pairs[0]
@@ -1089,7 +1248,7 @@ class SyllableAligner:
                             best_score = score
                             best_start_a = start_a
 
-                    if best_score >= (0.65 if matched_only else 0.40):
+                    if best_score >= (0.65 if require_anchor else 0.40):
                         end_a = min(best_start_a + win_n - 1, len(word_detections) - 1)
                         s = word_detections[best_start_a]["start"]
                         e = word_detections[end_a]["end"]
@@ -1101,7 +1260,7 @@ class SyllableAligner:
         # 4. Fill unanchored lines via smooth interpolation
         anchored_indices = [i for i, a in enumerate(line_anchors) if a is not None]
 
-        if matched_only:
+        if require_anchor:
             if fixed_first_start and line_anchors[0] is not None:
                 start, end = line_anchors[0]
                 line_anchors[0] = (0.0, end) if start <= 1.0 else None
@@ -1158,7 +1317,7 @@ class SyllableAligner:
 
         # 5. Syllabification for all lines
         audio_duration = math.inf
-        if refine_vocal_tails or matched_only:
+        if refine_vocal_tails or require_anchor:
             try:
                 import soundfile as sf
                 audio_duration = sf.info(audio_path).duration
@@ -1167,12 +1326,12 @@ class SyllableAligner:
         acoustic_lines = set(anchored_indices) if refine_vocal_tails else set()
         canonical_lines: List[Dict[str, Any]] = []
 
-        line_indices = anchored_indices if matched_only else range(num_lines)
+        line_indices = anchored_indices if require_anchor else range(num_lines)
         for position, l_idx in enumerate(line_indices):
             l_start, l_end = line_anchors[l_idx]
             next_start = line_anchors[line_indices[position + 1]][0] if position + 1 < len(line_indices) else audio_duration
             limit = min(next_start, audio_duration)
-            if matched_only:
+            if require_anchor:
                 l_end = min(l_end, limit)
                 if l_end <= l_start:
                     continue
@@ -1207,6 +1366,11 @@ class SyllableAligner:
                     lang=lang_code,
                 )
 
+            if require_anchor:
+                first_ms, last_ms = round(l_start * 1000), round(l_end * 1000)
+                main_syls = _crop_generated_spans(main_syls, first_ms, last_ms)
+                adlib_syls = _crop_generated_spans(adlib_syls, first_ms, last_ms)
+
             canonical_lines.append({
                 "id": f"L-{l_idx + 1}",
                 "start": round(l_start, 3),
@@ -1220,7 +1384,7 @@ class SyllableAligner:
                 "isSimultaneous": False,
                 "laneIndex": 0,
             })
-            if matched_only:
+            if require_anchor:
                 canonical_lines[-1]["input_index"] = l_idx
 
         # 6. Automatic Conflict-Free Lane Allocation for Simultaneous Lines
@@ -1254,12 +1418,25 @@ class SyllableAligner:
                 if s.get("lane") is None:
                     s["lane"] = 3
 
+        matched_line_count = len(canonical_lines) if require_anchor else len(anchored_indices)
+        if leave_unmatched_untimed:
+            by_index = {line.pop("input_index"): line for line in canonical_lines}
+            canonical_lines = [
+                by_index.get(index) or {
+                    "id": f"L-{index + 1}", "start": 0.0, "end": 0.0,
+                    "text": info["main"], "adlib": info["adlib"],
+                    "rawSyllabi": [], "adlibSyllabi": [], "agent": "v1", "side": "right",
+                    "isSimultaneous": False, "laneIndex": 0,
+                }
+                for index, info in enumerate(parsed_lines_info)
+            ]
+
         return {
             "meta": {
                 "source": "whisperx_global_align",
                 "schemaVersion": 2,
                 "timingType": "Word",
-                "matchedLineCount": len(anchored_indices),
+                "matchedLineCount": matched_line_count,
                 "exactWordMatches": exact_word_matches,
             },
             "lines": canonical_lines,

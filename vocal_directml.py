@@ -9,7 +9,7 @@ from uuid import uuid4
 logger = logging.getLogger(__name__)
 
 
-def separate_vocals(audio_path: str, model_file: str, output_dir: Path, *, scratch_dir: Path | None = None) -> str:
+def separate_vocals(audio_path: str, model_file: str, output_dir: Path, *, scratch_dir: Path | None = None, phase=None) -> str:
     import onnxruntime as ort
     from audio_separator.separator import Separator
 
@@ -28,6 +28,8 @@ def separate_vocals(audio_path: str, model_file: str, output_dir: Path, *, scrat
             normalization_threshold=0.9,
             mdx_params={"hop_length": 1024, "segment_size": 256, "overlap": 0.25, "batch_size": 1},
         )
+        if phase:
+            phase('vocal_model')
         separator.load_model(model_filename=model_file)
         mdx = separator.model_instance
         model_path = mdx.model_path
@@ -72,6 +74,8 @@ def separate_vocals(audio_path: str, model_file: str, output_dir: Path, *, scrat
             return session.run(None, inputs)[0]
 
         mdx.model_run = run_model
+        if phase:
+            phase("separating")
         outputs = separator.separate(audio_path, custom_output_names={"Vocals": "vocals"})
         stem = Path(temporary) / "vocals.wav"
         if not outputs or not stem.is_file() or stem.stat().st_size <= 44:

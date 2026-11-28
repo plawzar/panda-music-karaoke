@@ -30,6 +30,10 @@ ASSETS = {
     "docs": {".json", ".md", ".png"},
     "resources": {".mp3", ".txt"},
 }
+SYNC_REFERENCE_FILES = {
+    PurePosixPath(f"resources/lyrics-sync/sindeiru-krov/3. sindeiru - кровь.{extension}")
+    for extension in ("wav", "txt", "ttml", "lrc")
+}
 MAX_ARCHIVE = 64 * 1024 * 1024
 RESTART = 20
 BLOCKED = 21
@@ -99,7 +103,9 @@ def package_path(name):
     if len(parts) == 1:
         allowed = path.name in ROOT_FILES or re.fullmatch(r"[a-z][a-z0-9_]*\.py|requirements[\w-]*\.txt", path.name)
     else:
-        allowed = path.suffix.lower() in ASSETS.get(parts[0], set()) and not any(p.startswith(".") for p in parts)
+        allowed = path in SYNC_REFERENCE_FILES or (
+            path.suffix.lower() in ASSETS.get(parts[0], set()) and not any(p.startswith(".") for p in parts)
+        )
     if not allowed:
         raise ValueError(f"unexpected package file: {path}")
     return path

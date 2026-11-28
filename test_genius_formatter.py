@@ -10,6 +10,14 @@ def draft(text, proposed=None):
 
 
 class GeniusFormatterTests(unittest.TestCase):
+    def test_recovers_deleted_verse_header_between_matching_choruses(self):
+        chorus = 'Кровь, кровь, кровь, кро-о-о-вь\n' * 4
+        verse = 'Мне очень грустно без тебя\nBeach\nЯ давно не хавал'
+        known = '[Припев]\n' + chorus + '\n[Куплет]\n' + verse + '\n\n[Припев]\n' + chorus
+        missing = known.replace('\n[Куплет]\n', '')
+        self.assertEqual(draft(missing), draft(known))
+        self.assertIn('[Куплет]\nМне очень грустно без тебя', draft(missing))
+
     def test_artist_cue_repeat_and_parenthesized_ending(self):
         text = """[куплет artist_a]:
 
