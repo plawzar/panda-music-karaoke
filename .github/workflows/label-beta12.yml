@@ -1,0 +1,30 @@
+name: Label beta.12 downloads
+on:
+  push:
+    branches: [docs/label-beta12-downloads]
+permissions:
+  contents: write
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Add download labels to the existing release
+        run: |
+          set -eu
+          tag=v0.1.0-beta.12
+          base="https://github.com/$GH_REPO/releases/download/$tag/PANDA-MUSIC-Karaoke-Studio"
+          gh release view "$tag" --json body --jq .body > original.md
+          if grep -Fq '## 📦 Файлы релиза' original.md; then exit 0; fi
+          {
+            echo '## 📦 Файлы релиза'
+            echo
+            echo "- 🪟 [Установить на Windows · EXE](${base}-Windows-$tag.exe)"
+            echo "- 🍎 [Установить на macOS · ZIP с приложением](${base}-macOS-$tag.zip)"
+            echo "- 🔄 [Обновить старую установку вручную · общий ZIP](${base}-Windows-macOS-$tag.zip) — этот архив также используют старые лаунчеры для автообновления."
+            echo
+            cat original.md
+          } > release.md
+          gh release edit "$tag" --notes-file release.md
