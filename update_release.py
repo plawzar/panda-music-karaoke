@@ -323,14 +323,15 @@ def main(root):
             rollback(root, area)
             print("Recovered the previous studio version after an interrupted update.", flush=True)
             return RESTART
-        if not sys.stdin.isatty():
+        automatic = os.environ.get("PANDA_STUDIO_AUTO_UPDATE") == "1"
+        if not automatic and not sys.stdin.isatty():
             return 0
         current = (root / "VERSION").read_text().strip()
         candidate = check_release(current)
         if not candidate:
             return 0
         _, tag, url, digest, size = candidate
-        if os.environ.get("PANDA_STUDIO_AUTO_UPDATE") != "1":
+        if not automatic:
             if input(f"Studio {tag} is available. Install now? [y/N] ").strip().lower() not in {"y", "yes", "д", "да"}:
                 return 0
         if studio_running():

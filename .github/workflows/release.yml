@@ -34,4 +34,4 @@ jobs:
           set -eu
           prerelease=
           case "$GITHUB_REF_NAME" in *-beta.*) prerelease=--prerelease ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "PANDA MUSIC Karaoke Studio $GITHUB_REF_NAME" ${prerelease:+$prerelease} --notes-file docs/RELEASE_LAUNCHERS.md
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "🐼 PANDA MUSIC — Караоке-студия $GITHUB_REF_NAME" ${prerelease:+$prerelease} --notes-file docs/RELEASE_LAUNCHERS.md
