@@ -58,5 +58,5 @@ exit /b 0
 
 :FAILED
 echo Installation failed. Launch this file again to retry.
-pause
+if not "%PANDA_STUDIO_NATIVE%"=="1" pause
 exit /b 1

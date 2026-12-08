@@ -34,8 +34,12 @@ class DistributionProofreadingTests(IsolatedAsyncioTestCase):
             {"line": line, "text": text, "reason": "Недостоверное объяснение модели"}
             for line, text in enumerate(replies, 1)
         ]
-        with patch("lyrics_tools.complete", return_value={"corrections": corrections}):
+        with patch("lyrics_tools.complete", return_value={"corrections": corrections}) as complete:
             result = await proofread_distribution(rows)
+
+        payload = complete.await_args.args[2]
+        self.assertIn([4, rows[2], rows[4]], payload["neighbors"])
+        self.assertIn([10, rows[8], ""], payload["neighbors"])
 
         self.assertEqual(
             [(item["line"], item["text"], item["reason"]) for item in result["suggestions"]],

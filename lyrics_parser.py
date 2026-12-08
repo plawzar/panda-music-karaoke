@@ -22,11 +22,11 @@ from defusedxml.ElementTree import fromstring as safe_xml_fromstring
 from genius_formatter import HEADER, LYRIC_TITLE, PERFORMER_LIST, SECTION_PREFIX
 
 
-def normalized_lyric_rows(text: str) -> list[str]:
+def normalized_lyric_rows(text: str, *, preserve_edges: bool = False) -> list[str]:
     text = normalize("NFC", text).translate({
         0xFEFF: None, 0x200B: None, 0x00AD: None, 0x00A0: " ", 0x202F: " ", 9: " ",
     })
-    return [re.sub(r"[\x00-\x08\x0e-\x1f]", "", line).strip() for line in text.strip().splitlines()]
+    return [re.sub(r"[\x00-\x08\x0e-\x1f]", "", line).strip() for line in (text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if preserve_edges else text.strip().splitlines())]
 
 
 class DocxLyricsError(ValueError):
@@ -103,7 +103,9 @@ class UniversalLyricsParser:
         else:
             text = content
 
-        text = text.replace("\ufeff", "").strip()
+        text = text.replace("\ufeff", "")
+        source_text = text
+        text = text.strip()
 
         # 1. XML / TTML detection
         if ext in [".ttml", ".xml"] or text.startswith("<tt") or "<tt xmlns" in text:
@@ -143,7 +145,7 @@ class UniversalLyricsParser:
             return cls.parse_standard_lrc(text)
 
         # 9. Fallback to Plain Text
-        return cls.parse_plain_text(text)
+        return cls.parse_plain_text(source_text)
 
     @classmethod
     def parse_docx(cls, content: bytes) -> Dict[str, Any]:
@@ -782,8 +784,11 @@ class UniversalLyricsParser:
         meta = {"source": "plain", "schemaVersion": 2, "timingType": "Line"}
         lines: List[Dict[str, Any]] = []
 
-        raw_lines = [line for line in normalized_lyric_rows(text) if line]
-        for l in raw_lines:
+        blank_before = 0
+        for l in normalized_lyric_rows(text, preserve_edges=True):
+            if not l:
+                blank_before += 1
+                continue
             header = HEADER.fullmatch(l)
             if ((header and SECTION_PREFIX.fullmatch(header[1]))
                     or LYRIC_TITLE.fullmatch(l) or PERFORMER_LIST.fullmatch(l)):
@@ -801,8 +806,12 @@ class UniversalLyricsParser:
                 "side": "right",
                 "isSimultaneous": False,
                 "laneIndex": 0,
+                **({"blankBefore": blank_before} if blank_before else {}),
             })
 
+            blank_before = 0
+        if lines and blank_before:
+            lines[-1]["blankAfter"] = blank_before
         return {"meta": meta, "lines": lines}
 
     # ─── 11. Embedded Audio Metadata Tag Parser ──────────────────────────────

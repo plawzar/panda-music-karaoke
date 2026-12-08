@@ -20,7 +20,7 @@ _EXPLICIT = _pattern(
     r"марихуан\w*|каннабис\w*|гашиш\w*|анаш\w*|"
     r"псилоцибин\w*|псилоцин\w*|фентанил\w*|кетамин\w*|"
     r"морфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|галлюциноген\w*|опиоид\w*|опиат\w*|экстази|мдма|лсд|тгк|"
-    r"cocaine|crack cocaine|heroin|amphetamine|methamphetamine|mephedrone|"
+    r"cocaine|crack cocaine|heroin(?:ă|a\u0306|ei)?|amphetamine|methamphetamine|mephedrone|"
     r"methadone|marijuana|cannabis|hashish|psilocybin|psilocin|"
     r"fentanyl|ketamine|morphine|opioids?|mdma|lsd|thc|"
     r"опиум\w*|опи[йяюе]\w*|дезоморфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|диацетилморфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|"
@@ -89,6 +89,18 @@ _OTHER = _pattern(r"кокс[а-яё]*|соли?|фен[а-яё]*|герыч[а-
     r"lean|purple drank|sizzurp|codeine syrup|crank|shabu|yaba|snowball|"
     r"blow|flake|coke|kief|dabs?|shatter|budder|honey oil")
 _SHORT_DRUG_SLANG = _pattern(r"меф|амф|гаш")
+# DEX '09 distinguishes heroină (the substance) from eroină (a female hero).
+# The latter is also attested as a variant spelling for the substance in DCR2.
+_AMBIGUOUS_HEROIN = _pattern(r"eroin(?:a\u0306|[aă]|ei)|hero[ií]na")
+_HEROINE_CONTEXT = _pattern(
+    r"personaj\w*|roman(?:ului)?|film(?:ului)?|pove[șşs]t(?:e|ii)|"
+    r"actri[țţt][ăa]|curajoas[ăa]|protagonist\w*|novel|movie|character|"
+    r"книг\w*|героин[яюей]|персонаж\w*|роман\w*"
+)
+_ROMANIAN_DRUG_CONTEXT = _pattern(
+    r"cocain[ăa]|stupefiant\w*|supradoz[ăae]\w*|drog(?:ul|ului|uri(?:le|lor)?)?|"
+    r"opioid\w*|priz(?:at|ez|eaz[ăa])|inject(?:at|ez|eaz[ăa])|trafic de droguri"
+)
 _PERSON_ALIAS = _pattern(r"mary[\s-]+jane|мэри[\s-]+джейн|молли|molly")
 _REVIEW_ALONE = _pattern(r"mary[\s-]+jane|мэри[\s-]+джейн|блант[а-яё]*|weed|ganja|kush|spliff|blunts?")
 _TABLET_WORD = _pattern(r"таблет[а-яё]+|табл[аы]|пилюл[а-яё]+|pills?|tablets?")
@@ -227,7 +239,7 @@ def _one_edit(word, term):
 @lru_cache(maxsize=2048)
 def _close_term(word):
     normalized = _normalize(word)
-    if len(normalized) < 6 or re.fullmatch(r'герои|героин(?:я|ю|ей|ям|ями|ях)|морфинг\w*', normalized):
+    if len(normalized) < 6 or re.fullmatch(r'герои|героин(?:я|ю|ей|ям|ями|ях)|heroines?|морфинг\w*', normalized):
         return None
     if normalized in _FUZZY:
         return normalized
@@ -322,7 +334,92 @@ def _has_linked_cue(line, hit, pattern, *, effect=False):
     return any(_linked_to_term(line, cue, *hit.span(), effect) for cue in pattern.finditer(line))
 
 
-def screen_lyrics(rows, memo, *, cancelled=None):
+def _memo_normalize(text):
+    # Preserve character offsets so highlights refer to the original lyric.
+    def normalize_token(match):
+        word = match.group()
+        normalized = _normalize(word)
+        return normalized if len(normalized) == len(word) else word
+    return re.sub(r"\w+", normalize_token, text)
+
+
+def _memo_phrases(value):
+    phrases = {phrase.strip() for phrase in value.split(";") if phrase.strip() and phrase.strip() != "—"}
+    if not phrases:
+        return None
+    if len(phrases) > 40 or any(len(phrase) > 80 for phrase in phrases):
+        return None
+    expression = "|".join(
+        _catalog_expression(_memo_normalize(phrase))
+        for phrase in sorted(phrases, key=lambda phrase: (-len(phrase), phrase))
+    )
+    return _pattern(expression)
+
+
+@lru_cache(maxsize=4)
+def _memo_context_rules(memo):
+    """Compile literal phrases from the memo's explicit rule rows, never its examples."""
+    rules = []
+    for row in memo.splitlines():
+        if not row.startswith("Правило проверки |"):
+            continue
+        fields = [field.strip() for field in row.split("|")]
+        if len(fields) != 7:
+            continue
+        _, label, aliases, local_level, cues, exclusions, alone = fields
+        if not label or local_level not in {"красный", "жёлтый"} or alone not in {"жёлтый", "нет"}:
+            continue
+        term_pattern, cue_pattern, exclusion_pattern = map(_memo_phrases, (aliases, cues, exclusions))
+        if not term_pattern or not cue_pattern:
+            continue
+        rules.append((label, term_pattern, cue_pattern, exclusion_pattern, local_level, alone))
+    return tuple(rules)
+
+
+_MEMO_SECTION = re.compile(r"\s*\[[^\[\]\n]+\]\s*")
+_MEMO_HANDLE = re.compile(r"(?<!\w)@[\w.-]+")
+_MEMO_LITERAL_MENTION = _pattern(
+    r"название трека|ник(?:нейм)?|псевдоним|зовут|имя персонажа|слово означает"
+)
+
+
+def _memo_match_context(rules, rows, index):
+    line = rows[index]
+    if not line.strip() or _MEMO_SECTION.fullmatch(line):
+        return
+    neighbours = [
+        rows[i] for i in (index - 1, index + 1)
+        if 0 <= i < len(rows) and rows[i].strip() and not _MEMO_SECTION.fullmatch(rows[i])
+    ]
+    handles = [token.span() for token in _MEMO_HANDLE.finditer(line)]
+    for label, terms, cues, exclusions, local_level, alone in rules:
+        for hit in terms.finditer(line):
+            span = hit.span()
+            context = _context_for(line, *span)
+            clause = _clause_bounds(line, *span)
+            linked_cue = any(
+                _overlap(span, cue.span())
+                or _linked_to_term(line, cue, *span, effect=True)
+                or _linked_to_term(line, cue, *span, effect=False)
+                for cue in cues.finditer(line, *clause)
+            )
+            if (any(_overlap(span, handle) for handle in handles)
+                or _MEMO_LITERAL_MENTION.search(context)
+                or (exclusions and exclusions.search(context))):
+                yield span, "skip", label
+                continue
+            if linked_cue:
+                yield span, "red" if local_level == "красный" else "yellow", f"{label}: признак в этой строке"
+                continue
+            if exclusions and (exclusions.search(line) or any(exclusions.search(row) for row in neighbours)):
+                yield span, "skip", label
+            elif cues.search(context) or any(cues.search(row) for row in neighbours):
+                yield span, "yellow", f"{label}: признак рядом, проверь связь"
+            elif alone == "жёлтый":
+                yield span, "yellow", f"{label}: возможное значение, уточни контекст"
+
+
+def screen_lyrics(rows, memo, *, cancelled=None, rule_memo=None):
     """Return color-coded marks and suggestions without rewriting the text."""
     confirmed = _confirmed_pattern()
     memo_text = _normalize(memo)
@@ -338,6 +435,8 @@ def screen_lyrics(rows, memo, *, cancelled=None):
     if known_alias:
         ambiguous.append(_pattern(known_alias))
 
+    memo_rules = _memo_context_rules(memo if rule_memo is None else rule_memo)
+    normalized_rows = [_memo_normalize(line) for line in rows] if memo_rules else []
     administration = [list(_GUM_DRUG.finditer(line)) for line in rows]
     marks_by_line = []
     suggestions = []
@@ -350,6 +449,18 @@ def screen_lyrics(rows, memo, *, cancelled=None):
         candidates = {}
         nearby = " ".join(rows[max(0, index - 1): index + 2])
         marks.extend((*hit.span(), "red") for pattern in (confirmed, _DISTINCT_SLANG) for hit in pattern.finditer(line))
+        for hit in _AMBIGUOUS_HEROIN.finditer(line):
+            context = _context_for(line, *hit.span())
+            if _HEROINE_CONTEXT.search(context) or _MEMO_LITERAL_MENTION.search(context) or any(
+                _overlap(hit.span(), handle.span()) for handle in _MEMO_HANDLE.finditer(line)
+            ):
+                continue
+            if confirmed.search(context) or _ROMANIAN_DRUG_CONTEXT.search(context) or _has_linked_cue(line, hit, _USE):
+                marks.append((*hit.span(), "red"))
+            elif confirmed.search(nearby) or _ROMANIAN_DRUG_CONTEXT.search(nearby):
+                _add_suggestion(candidates, *hit.span(), "Возможное упоминание героина, проверь связь с соседней строкой")
+            else:
+                _add_suggestion(candidates, *hit.span(), "Возможное упоминание героина, уточни значение по контексту")
         editorial = set()
         terms = (confirmed, _DISTINCT_SLANG, _PERCOCET, _PERK_SHORT)
         if any(pattern.search(nearby) for pattern in terms):
@@ -524,6 +635,18 @@ def screen_lyrics(rows, memo, *, cancelled=None):
                     marks.append((*hit.span(), "red"))
                 else:
                     _add_suggestion(candidates, *hit.span(), f"Похоже на «{term}»")
+
+        if memo_rules:
+            for (start, end), color, reason in _memo_match_context(memo_rules, normalized_rows, index):
+                span = start, end
+                if color == "skip":
+                    # Limit the exception to the affected term. Keep unrelated marks on this line.
+                    marks = [mark for mark in marks if not _overlap(mark, span)]
+                    candidates = {key: value for key, value in candidates.items() if not _overlap(key, span)}
+                elif color == "red":
+                    marks.append((start, end, "red"))
+                else:
+                    candidates[span] = reason
 
         # A confirmed match takes precedence over an ambiguous reading of the same text.
         red_marks = tuple(marks)

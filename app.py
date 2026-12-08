@@ -131,6 +131,27 @@ async def root():
     return FileResponse("static/index.html")
 
 
+@app.get("/api/studio/native")
+async def studio_native():
+    return {"can_stop": hasattr(app.state, "native_shutdown")}
+
+
+@app.post("/api/studio/stop")
+async def studio_stop(request: Request):
+    shutdown = getattr(app.state, "native_shutdown", None)
+    if shutdown is None:
+        return Response(status_code=404)
+    if request.headers.get("origin") != app.state.native_origin or request.headers.get("x-panda-studio") != "stop":
+        return Response(status_code=403)
+    shutdown()
+    return Response(status_code=204)
+
+
+@app.get("/resources/review-start.mp3", include_in_schema=False)
+async def review_start_audio():
+    return FileResponse(Path(__file__).resolve().parent / "resources" / "review-start.mp3", media_type="audio/mpeg")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
     return Response(status_code=204)
@@ -328,35 +349,38 @@ def _streaming_timing_error(segments):
     return None
 
 
-@app.post("/api/export")
-async def export_lrc(request: Request):
-    data     = await request.json()
-    segments = data.get("segments", [])
-    title    = data.get("title",    "").strip()
-    artist   = data.get("artist",   "").strip()
-
-    streaming = data.get("profile") == "streaming"
-    if streaming and (error := _streaming_timing_error(segments)):
-        return JSONResponse({"error": error}, status_code=422)
-    lines = []
-    if not streaming:
-        if title:
-            lines.append(f"[ti:{title}]")
-        if artist:
-            lines.append(f"[ar:{artist}]")
-        lines.extend(["[by:LRC Generator]", ""])
-
-    precision = 1000 if streaming else 100
-    digits = 3 if streaming else 2
-    separator = " " if streaming else ""
-    for segment in sorted(segments, key=lambda item: float(item["start"])):
-        start = round(float(segment["start"]) * precision)
-        minutes, remainder = divmod(start, 60 * precision)
-        seconds, fraction = divmod(remainder, precision)
-        text = segment["text"].strip()
-        lines.append(f"[{minutes:02d}:{seconds:02d}.{fraction:0{digits}d}]{separator}{text}")
-
-    lrc      = "\n".join(lines)
+def _format_lrc(segments, title, artist, streaming):
+    lines = []
+    if not streaming:
+        if title:
+            lines.append(f"[ti:{title}]")
+        if artist:
+            lines.append(f"[ar:{artist}]")
+        lines.extend(["[by:LRC Generator]", ""])
+
+    precision = 1000 if streaming else 100
+    digits = 3 if streaming else 2
+    separator = " " if streaming else ""
+    for segment in sorted(segments, key=lambda item: float(item["start"])):
+        start = round(float(segment["start"]) * precision)
+        minutes, remainder = divmod(start, 60 * precision)
+        seconds, fraction = divmod(remainder, precision)
+        text = segment["text"].strip()
+        lines.append(f"[{minutes:02d}:{seconds:02d}.{fraction:0{digits}d}]{separator}{text}")
+
+    return "\n".join(lines)
+
+@app.post("/api/export")
+async def export_lrc(request: Request):
+    data     = await request.json()
+    segments = data.get("segments", [])
+    title    = data.get("title",    "").strip()
+    artist   = data.get("artist",   "").strip()
+
+    streaming = data.get("profile") == "streaming"
+    if streaming and (error := _streaming_timing_error(segments)):
+        return JSONResponse({"error": error}, status_code=422)
+    lrc = _format_lrc(segments, title, artist, streaming)
     raw_name = f"{artist} - {title}.lrc" if (artist and title) else "lyrics.lrc"
     safe     = re.sub(r'[<>:"/\\|?*]', "_", raw_name)
     return Response(
@@ -567,6 +591,7 @@ async def upload_project_lyrics(project_id: str, files: list[UploadFile] = File(
                         "text": l.get("text", ""),
                         "adlib": l.get("adlib"),
                         "agent": l.get("agent", "v1"),
+                        **{key: l[key] for key in ("blankBefore", "blankAfter") if key in l},
                     })
                 matched_track["unplacedLines"] = unplaced
                 matched_track["lyrics"] = {"meta": parsed_lyrics.get("meta", {}), "lines": []}
@@ -1089,7 +1114,7 @@ async def autosave_project(project_id: str, request: Request):
 
 
 
-def _track_audio_path(track: dict) -> Optional[str]:    file_id = track.get("fileId", "")    for ext in ALLOWED_EXTS:        path = Path(f"uploads/{file_id}{ext}")        if path.is_file():            return str(path)    saved_path = track.get("path")    return saved_path if saved_path and Path(saved_path).is_file() else Noneclass TimelineRecheck(BaseModel):    track_id: str    anchor: float = Field(ge=0, allow_inf_nan=False)    from_start: bool    language: str = Field(min_length=2, max_length=16)    lines: list[str] = Field(min_length=1)def _recheck_timeline(audio_path: str, request: TimelineRecheck, model=None, *, scratch_dir=None) -> list[dict]:    ffmpeg_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"    bundled = Path(__file__).resolve().parent / "ffmpeg" / "bin" / ffmpeg_name    with TemporaryDirectory(dir=scratch_dir) as folder:        clip = str(Path(folder) / "vocals.wav")        if os.environ.get("PANDA_LIGHTWEIGHT") == "1":            from faster_whisper.audio import decode_audio            import soundfile            sample_rate = 16000            decoded = decode_audio(audio_path, sampling_rate=sample_rate)            soundfile.write(clip, decoded[round(request.anchor * sample_rate):], sample_rate)        else:            subprocess.run([                str(bundled) if bundled.is_file() else "ffmpeg",                "-nostdin", "-v", "error", "-ss", str(request.anchor), "-i", audio_path,                "-vn", "-ac", "1", "-ar", "16000", clip,            ], check=True, capture_output=True)        model = "base" if os.environ.get("PANDA_LOW_MEMORY") == "1" else (model or "large-v3-turbo")
+def _track_audio_path(track: dict) -> Optional[str]:    file_id = track.get("fileId", "")    for ext in ALLOWED_EXTS:        path = Path(f"uploads/{file_id}{ext}")        if path.is_file():            return str(path)    saved_path = track.get("path")    return saved_path if saved_path and Path(saved_path).is_file() else Noneclass TimelineRecheck(BaseModel):    track_id: str    anchor: float = Field(ge=0, allow_inf_nan=False)    from_start: bool    language: str = Field(min_length=2, max_length=16)    lines: list[str] = Field(min_length=1)def _recheck_timeline(audio_path: str, request: TimelineRecheck, model=None, *, scratch_dir=None) -> list[dict]:    ffmpeg_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"    bundled = Path(__file__).resolve().parent / "ffmpeg" / "bin" / ffmpeg_name    with TemporaryDirectory(dir=scratch_dir) as folder:        clip = str(Path(folder) / "vocals.wav")        if sys.platform == "darwin" or os.environ.get("PANDA_LIGHTWEIGHT") == "1":            from faster_whisper.audio import decode_audio            import soundfile            sample_rate = 16000            decoded = decode_audio(audio_path, sampling_rate=sample_rate)            soundfile.write(clip, decoded[round(request.anchor * sample_rate):], sample_rate)        else:            subprocess.run([                str(bundled) if bundled.is_file() else "ffmpeg",                "-nostdin", "-v", "error", "-ss", str(request.anchor), "-i", audio_path,                "-vn", "-ac", "1", "-ar", "16000", clip,            ], check=True, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))        model = "base" if os.environ.get("PANDA_LOW_MEMORY") == "1" else (model or "large-v3-turbo")
         aligned = SyllableAligner.align_known_lyrics_to_mix(clip, request.lines, request.language, model)    offset_ms = round(request.anchor * 1000)    suggestions = []    for index, line in enumerate(aligned["lines"]):
         if line["end"] <= line["start"]:
             continue
@@ -1187,6 +1212,12 @@ def _align_track_result(target_track, audio_path, has_line_timestamps, user_line
 
     if directml_vocals or quality or mix_only:
         target_track["alignmentAudio"] = "vocals" if align_audio_path != audio_path else "mix"
+    source_lines = (target_track.get("lyrics") or {}).get("lines", [])
+    if len(source_lines) == len(aligned_lyrics["lines"]):
+        for source, aligned in zip(source_lines, aligned_lyrics["lines"]):
+            for key in ("blankBefore", "blankAfter"):
+                if key in source:
+                    aligned[key] = source[key]
     target_track["lyrics"] = aligned_lyrics
     if (quality or mix_only) and any(line["end"] <= line["start"] for line in aligned_lyrics["lines"]):
         target_track["status"] = "raw_lyrics"

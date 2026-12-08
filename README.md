@@ -1,5 +1,7 @@
 # 🐼 PANDA MUSIC — Караоке-студия
 
+**Тихий запуск для Windows и macOS.** Файлы для первого запуска и порядок обновления описаны в [инструкции](docs/RELEASE_LAUNCHERS.md).
+
 Бесплатная локальная студия для синхронизации текста с вокалом, экспорта TTML и LRC, проверки текста и подготовки его для Apple Music и Genius.
 
 **[📥 Скачать для Windows и macOS · beta.10 · ZIP ≈ 14 МБ](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.10/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.10.zip)** · [Все релизы](https://github.com/plawzar/panda-music-karaoke/releases)

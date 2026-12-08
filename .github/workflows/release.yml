@@ -1,0 +1,37 @@
+name: Package and publish Studio
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Build and verify release assets
+        run: |
+          set -eu
+          test "$(cat VERSION)" = "$GITHUB_REF_NAME"
+          mkdir release
+          core="release/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-$GITHUB_REF_NAME.zip"
+          python3 build_release.py "$GITHUB_SHA" "$core"
+          python3 build_launchers.py "$core" release
+          unzip -tq "$core"
+          unzip -tq "release/PANDA-MUSIC-Karaoke-Studio-macOS-$GITHUB_REF_NAME.zip"
+          file "release/PANDA-MUSIC-Karaoke-Studio-Windows-$GITHUB_REF_NAME.exe" | grep 'GUI'
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          prerelease=
+          case "$GITHUB_REF_NAME" in *-beta.*) prerelease=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "PANDA MUSIC Karaoke Studio $GITHUB_REF_NAME" ${prerelease:+$prerelease} --notes-file docs/RELEASE_LAUNCHERS.md

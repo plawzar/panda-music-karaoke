@@ -136,6 +136,11 @@ async def read_text(file: UploadFile) -> str:
     raise HTTPException(400, "Поддерживаются файлы DOCX и TXT.")
 
 
+@router.post("/source-text")
+async def source_text(file: UploadFile = File(...)):
+    return {"text": await read_text(file)}
+
+
 def lyric_lines(text):
     rows = normalized_lyric_rows(text)
     if not any(rows):
@@ -268,25 +273,27 @@ def lyric_docx(rows):
     return base64.b64encode(output.getvalue()).decode("ascii")
 
 
-def review_result(rows, memo, stem, *, cancelled=None):
-    formatted = [apple_line(line) if line and not SECTION.fullmatch(line) else "" for line in rows]
-    marks, suggestions = screen_lyrics(formatted, memo, cancelled=cancelled)
+def review_result(rows, memo, stem, *, cancelled=None, rule_memo=None):
+    screening_rows = ["" if SECTION.fullmatch(line) else line for line in rows]
+    marks, suggestions = screen_lyrics(screening_rows, memo, cancelled=cancelled, rule_memo=rule_memo)
     original = []
     clean = []
     marked = Counter()
-    for line, spans in zip(formatted, marks):
+    for line, spans in zip(rows, marks):
         if cancelled and cancelled():
             raise InterruptedError("Lyric review cancelled")
-        parts = marked_parts(line, spans)
+        parts = [(line, False)] if SECTION.fullmatch(line) else marked_parts(line, spans)
         marked.update((value, color) for value, color in parts if color)
         original.append(parts)
+        if not any(color == "red" for _, _, color in spans):
+            clean.append(parts)
+            continue
         clean_line = "".join(value for value, color in parts if color != "red")
-        if any(color == "red" for _, _, color in spans):
-            clean_line = re.sub(r"[ \t]+", " ", clean_line)
-            clean_line = re.sub(r" +([,!?;:.])", r"\1", clean_line).strip()
-            clean_line = clean_line.lstrip(",;:. ")
-        clean.append(marked_parts(apple_line(clean_line), []))
-    title_marks, _ = screen_lyrics([stem], memo, cancelled=cancelled)
+        clean_line = re.sub(r"[ \t]+", " ", clean_line)
+        clean_line = re.sub(r" +([,!?;:.])", r"\1", clean_line).strip()
+        clean_line = clean_line.lstrip(",;:. ")
+        clean.append(marked_parts(clean_line, []))
+    title_marks, _ = screen_lyrics([stem], memo, cancelled=cancelled, rule_memo=rule_memo)
     return {"name": stem,
             "title_mentions": [stem[start:end] for start, end, _ in title_marks[0]],
             "marked": [{"text": text, "count": count, "color": color} for (text, color), count in marked.items()],
@@ -320,12 +327,14 @@ def read_standard_memo() -> str:
 
 @router.get("/review")
 async def review_checker():
-    return {"checker": "dictionary", "policyVersion": 9}
+    return {"checker": "dictionary", "policyVersion": 11}
 
 
 PROOFREAD_SCHEMA = array_of("corrections", {"line": integer, "text": string})
 PROOFREAD_PROMPT = """Расставь пропущенные знаки препинания внутри русских строк песни.
 В lines каждая пара содержит [номер строки, текст строки]. Проверь каждую пару.
+Поле neighbors содержит [номер строки, предыдущая строка, следующая строка].
+Оно даёт контекст песни, включая разрывы строф. Редактируй только строки из lines.
 Ищи пропущенные запятые между частями сложного предложения, при обращениях
 и вводных словах. Проверь обороты «такой как» и границы придаточных с «как», «что»,
 «когда» и «если». Если строка уже верна или правка неоднозначна, пропусти её.
@@ -413,9 +422,15 @@ async def proofread_distribution(rows):
     model_checked = True
     async with httpx.AsyncClient(timeout=100, trust_env=False) as client:
         for batch in batches:
+            neighbors = [
+                [number, rows[number - 2][-180:] if number > 1 else "", rows[number][:180] if number < len(rows) else ""]
+                for number, _ in batch
+            ]
             try:
                 async with model_lock:
-                    result = await complete(client, PROOFREAD_PROMPT, {"lines": batch}, PROOFREAD_SCHEMA, max_tokens=3600)
+                    result = await complete(
+                        client, PROOFREAD_PROMPT, {"lines": batch, "neighbors": neighbors}, PROOFREAD_SCHEMA, max_tokens=3600,
+                    )
             except HTTPException as error:
                 if error.status_code not in (502, 503):
                     raise
@@ -470,6 +485,7 @@ async def review_document(rows: list[list[tuple[str, Literal["red", "yellow", "g
 
 
 @router.post("/distribution/document")
+@router.post("/document")
 async def distribution_document(text: str = Form(...)):
     lyric_lines(text)
     rows = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -500,11 +516,12 @@ async def review(request: Request, file: UploadFile | None = File(None), memo_fi
         memo = "\n\n".join(filter(None, (memo, await read_text(memo_file))))
     if len(memo) > 4000:
         raise HTTPException(400, "Сократи дополнение до 4 000 символов для одной проверки.")
-    memo = "\n\n".join(filter(None, (read_standard_memo(), memo)))
+    standard_memo = read_standard_memo()
+    memo = "\n\n".join(filter(None, (standard_memo, memo)))
     cancelled = Event()
     try:
         return await _until_disconnect(request, to_thread.run_sync(
-            lambda: review_result(rows, memo, name, cancelled=cancelled.is_set), abandon_on_cancel=True,
+            lambda: review_result(rows, memo, name, cancelled=cancelled.is_set, rule_memo=standard_memo), abandon_on_cancel=True,
         ))
     finally:
         cancelled.set()

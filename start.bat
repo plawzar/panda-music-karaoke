@@ -40,7 +40,7 @@ if not errorlevel 1 (
 
 echo [ERROR] Python not found!
 echo Please run install.bat first to set up the environment.
-pause
+if not "%PANDA_STUDIO_NATIVE%"=="1" pause
 exit /b 1
 
 :RUN
@@ -59,5 +59,10 @@ echo.
 REM Open browser after 2 seconds
 if not defined PANDA_NO_BROWSER start "" cmd /c "timeout /t 2 /nobreak >nul && start http://127.0.0.1:%PANDA_STUDIO_PORT%"
 
+if "%PANDA_STUDIO_NATIVE%"=="1" (
+    "%PY_EXE%" "%~dp0studio_server.py"
+    exit /b
+)
+
 "%PY_EXE%" -m uvicorn app:app --host 127.0.0.1 --port %PANDA_STUDIO_PORT% --log-level info --no-access-log
-pause
+if not "%PANDA_STUDIO_NATIVE%"=="1" pause

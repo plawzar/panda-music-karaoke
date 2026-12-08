@@ -1,12 +1,57 @@
 """Regression tests for the boundaries of the lyric review marks."""
 
+from pathlib import Path
 import unittest
 
 from drug_review import _merge_marks, screen_lyrics
+from lyrics_parser import UniversalLyricsParser
 from lyrics_tools import review_result
 
 
 class DrugReviewTests(unittest.TestCase):
+    def test_bundled_memo_rules_distinguish_direct_neighbouring_and_literal_context(self):
+        path = Path(__file__).with_name("static") / "panda-music-memo.docx"
+        memo = UniversalLyricsParser.read_docx_text(path.read_bytes())
+        cases = [
+            (["Меня мажет в мaлли"], 0, "мaлли", "red"),
+            (["Трамал имба"], 0, "Трамал", "red"),
+            (["Я курю ща critical"], 0, "critical", "red"),
+            (["После концерта случился передоз", "Малли"], 1, "Малли", "yellow"),
+            (["В кармане диски", "После этого случился передоз"], 0, "диски", "yellow"),
+            (["В кармане диски", "", "После этого случился передоз"], 0, "диски", None),
+            (["В кармане диски", "[Куплет]", "После этого случился передоз"], 0, "диски", None),
+            (["Два колеса, кручу педали", "Со мною наркота"], 0, "колеса", None),
+            (["Я закинул ключи и увидел Малли"], 0, "Малли", "yellow"),
+            (["Малли позвонила"], 0, "Малли", None),
+            (["Купил жёсткий диск", "Молли"], 0, "диск", None),
+            (["Мой тег @xanax"], 0, "xanax", None),
+            (["Xan petersburg"], 0, "Xan", None),
+            (["Давай зайдём в аптеку"], 0, "аптеку", None),
+        ]
+        for rows, index, term, expected in cases:
+            with self.subTest(rows=rows, term=term):
+                marks, _ = screen_lyrics(rows, memo)
+                colors = {rows[index][start:end]: color for start, end, color in marks[index]}
+                self.assertEqual(colors.get(term), expected)
+
+    def test_memo_rules_are_loaded_as_literal_data_and_only_from_the_approved_source(self):
+        line = "Мне толкнуло зарт"
+        prose = "Зарт — пример из переписки."
+        rule = "Правило проверки | Пример | зарт; zart | красный | толкнуло | — | нет"
+        self.assertEqual(screen_lyrics([line], prose), ([[]], []))
+        self.assertEqual(screen_lyrics([line], rule, rule_memo=""), ([[]], []))
+        marks, _ = screen_lyrics([line], prose + "\n" + rule)
+        self.assertEqual([(line[start:end], color) for start, end, color in marks[0]], [("зарт", "red")])
+
+    def test_neighbour_only_memo_signals_stay_in_clean(self):
+        rule = "Правило проверки | Вариант | диски | красный | передоз | — | нет"
+        rows = ["В кармане диски", "Привет, передоз"]
+        result = review_result(rows, rule, "Проверка")
+        original, clean = result["documents"]
+        self.assertIn(("диски", "yellow"), original["lines"][0])
+        self.assertEqual("".join(text for text, _ in clean["lines"][0]), rows[0])
+        self.assertEqual(result["suggestions"][0]["line"], 1)
+
     def test_percocet_aliases_use_word_boundaries_and_context(self):
         cases = {
             "Я давно не хавал — воняет перком из-за рта": [("перком", "red")],
@@ -63,6 +108,37 @@ class DrugReviewTests(unittest.TestCase):
             with self.subTest(line=line):
                 marks, _ = screen_lyrics([line], "")
                 self.assertEqual([(line[start:end], color) for start, end, color in marks[0]], expected)
+
+    def test_romanian_heroin_spellings_respect_literary_and_drug_context(self):
+        cases = {
+            "Op, eroină": [("eroină", "yellow")],
+            "Op, eroina mea": [("eroina", "yellow")],
+            "Am consumat heroină": [("heroină", "red")],
+            "Am consumat heroina\u0306": [("heroina\u0306", "red")],
+            "Am prizat eroină": [("eroină", "red")],
+            "Eroina romanului este o actriță": [],
+            "She is my heroine": [],
+            "Мой тег @eroina": [],
+        }
+        for line, expected in cases.items():
+            with self.subTest(line=line):
+                marks, _ = screen_lyrics([line], "")
+                self.assertEqual([(line[start:end], color) for start, end, color in marks[0]], expected)
+
+        rows = ["Am consumat heroină", "Op, eroina mea"]
+        result = review_result(rows, "", "Проверка")
+        original, clean = result["documents"]
+        self.assertIn(("eroina", "yellow"), original["lines"][1])
+        self.assertEqual("".join(text for text, _ in clean["lines"][1]), rows[1])
+        self.assertIn("соседней строкой", result["suggestions"][0]["reason"])
+
+    def test_review_keeps_section_headers_casing_and_punctuation(self):
+        rows = ["[Куплет: Мария]", "я не меняю слова.", "я не употребляю кокаин!", "это мой дом..."]
+        original, clean = review_result(rows, "", "Проверка")["documents"]
+        self.assertEqual(["".join(text for text, _ in line) for line in original["lines"]], rows)
+        self.assertIn(("кокаин", "red"), original["lines"][2])
+        self.assertEqual(["".join(text for text, _ in line) for line in clean["lines"]],
+                         [rows[0], rows[1], "я не употребляю!", rows[3]])
 
     def test_administration_context_marks_only_the_term(self):
         rows = [

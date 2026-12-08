@@ -330,8 +330,9 @@ def main(root):
         if not candidate:
             return 0
         _, tag, url, digest, size = candidate
-        if input(f"Studio {tag} is available. Install now? [y/N] ").strip().lower() not in {"y", "yes", "д", "да"}:
-            return 0
+        if os.environ.get("PANDA_STUDIO_AUTO_UPDATE") != "1":
+            if input(f"Studio {tag} is available. Install now? [y/N] ").strip().lower() not in {"y", "yes", "д", "да"}:
+                return 0
         if studio_running():
             print("Close the running studio and start the launcher again to update.", flush=True)
             return 0

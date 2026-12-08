@@ -157,6 +157,7 @@ if [ -f "$root/resources/review-start.mp3" ]; then
 fi
 
 port=${PANDA_STUDIO_PORT:-8001}
+export PANDA_STUDIO_PORT="$port"
 url="http://127.0.0.1:$port/"
 printf 'PANDA MUSIC Karaoke Studio · %s\n' "$url"
 if [ -z "${PANDA_NO_BROWSER:-}" ]; then
@@ -174,5 +175,8 @@ if [ -z "${PANDA_NO_BROWSER:-}" ]; then
             sleep 1
         done
     ) &
+fi
+if [ "${PANDA_STUDIO_NATIVE:-}" = 1 ]; then
+    exec "$python" studio_server.py
 fi
 exec "$python" -m uvicorn app:app --host 127.0.0.1 --port "$port" --log-level info --no-access-log

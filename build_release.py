@@ -22,7 +22,9 @@ def build_release(commit, output):
                 pack.writestr(relative.as_posix(), original.read(path))
         with ZipFile(output, "w", ZIP_DEFLATED) as release:
             for entry in original.infolist():
-                if entry.filename not in reference_paths:
+                if (entry.filename not in reference_paths
+                        and not entry.filename.startswith((ARCHIVE_PREFIX + "launcher/", ARCHIVE_PREFIX + ".github/"))
+                        and entry.filename != ARCHIVE_PREFIX + "build_launchers.py"):
                     release.writestr(entry, original.read(entry))
             release.writestr(ARCHIVE_PREFIX + SYNC_REFERENCE_PACK.as_posix(),
                              b64encode(fixtures.getvalue()) + b"\n")
