@@ -237,6 +237,7 @@ async def transcribe(
 
     threading.Thread(
         target=_run_job,
+        name="studio-job",
         args=(job_id, audio_path, model_name, language.strip() or None,
               lyrics.strip(), use_uvr, uvr_model_id),
         daemon=True,
@@ -280,6 +281,7 @@ async def isolate_vocals(
 
     threading.Thread(
         target=_run_isolation_job,
+        name="studio-job",
         args=(job_id, audio_path, uvr_model_id),
         daemon=True,
     ).start()
@@ -1650,6 +1652,7 @@ async def transcribe_enhanced(
 
     threading.Thread(
         target=_run_enhanced_job,
+        name="studio-job",
         args=(job_id, audio_path, model_name, language.strip() or None,
               lyrics.strip(), use_uvr, uvr_model_id, mode, hints),
         daemon=True,

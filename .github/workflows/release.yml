@@ -32,6 +32,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          prerelease=
-          case "$GITHUB_REF_NAME" in *-beta.*) prerelease=--prerelease ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "🐼 PANDA MUSIC — Караоке-студия $GITHUB_REF_NAME" ${prerelease:+$prerelease} --notes-file docs/RELEASE_LAUNCHERS.md
+          notes="$(mktemp)"
+          base="${{ github.server_url }}/${{ github.repository }}/releases/download/$GITHUB_REF_NAME/PANDA-MUSIC-Karaoke-Studio-"
+          {
+            printf '## 📥 Скачать\n\n'
+            printf -- '- 🪟 [Windows · EXE](%sWindows-%s.exe)\n' "$base" "$GITHUB_REF_NAME"
+            printf -- '- 🍎 [macOS · приложение](%smacOS-%s.zip)\n' "$base" "$GITHUB_REF_NAME"
+            printf -- '- 📦 [Общий ZIP для Windows и macOS](%sWindows-macOS-%s.zip)\n\n' "$base" "$GITHUB_REF_NAME"
+            cat docs/RELEASE_LAUNCHERS.md
+          } > "$notes"
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --latest --title "🐼 PANDA MUSIC — Караоке-студия $GITHUB_REF_NAME" --notes-file "$notes"

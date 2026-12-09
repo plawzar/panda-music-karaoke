@@ -1,24 +1,22 @@
 # 🐼 PANDA MUSIC — Караоке-студия
 
-Бесплатная локальная студия для синхронизации текста с вокалом, подготовки текстов к релизу, проверки Explicit и публикации в Genius.
+Бесплатная локальная студия для синхронизации текста с вокалом, подготовки текстов к релизу, проверки Explicit и форматирования для Genius.
 
-**[📥 Windows · EXE](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.12/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0-beta.12.exe)** · **[🍎 macOS · приложение](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.12/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0-beta.12.zip)** · [Все релизы](https://github.com/plawzar/panda-music-karaoke/releases)
+**[🪟 Windows · EXE](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.13/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0-beta.13.exe)** · **[🍎 macOS · приложение](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.13/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0-beta.13.zip)** · **[📦 Общий ZIP](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.13/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.13.zip)**
 
-## ✨ Что нового в beta.12
+## ✨ Что нового в beta.13
 
-- 🚀 Тихий запуск на Windows и macOS с автоматическими обновлениями.
-- 🎚️ Правка текста с сохранением совпавших таймингов, восстановление пропусков по аудио и отдельные загрузки TTML и LRC.
-- 📝 Один раздел «Тексты» для Explicit, релиза и Genius. Проверка учитывает варианты написания и контекст соседних строк.
+- 🔄 Чтобы подготовить обновление, достаточно закрыть все вкладки студии. Она дождётся завершения обработки и при наличии новой версии сама остановится.
+- 🚀 При следующем запуске через EXE или приложение macOS обновление установится автоматически.
 
-[Описание релиза beta.12](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.12)
+[📋 Релиз beta.13](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.13) · [📚 Все версии](https://github.com/plawzar/panda-music-karaoke/releases)
 
-## 🔄 Как обновиться
+## 🔄 Как перейти на beta.13
 
-**С beta.10 или beta.11.** Остановите студию, один раз запустите старый `.bat` или `.command` и нажмите `Y` при предложении обновиться. После этого запускайте студию через `.exe` или `.app` рядом с прежними файлами запуска. Проекты, экспорт и модели остаются в текущей папке.
+- **С beta.12.** Один раз нажмите «Завершить работу студии» и снова откройте EXE или приложение macOS. Начиная с beta.13, достаточно закрывать вкладки.
+- **С beta.10 или beta.11.** Остановите студию, запустите старый `.bat` на Windows или `.command` на macOS и нажмите `Y` при предложении обновиться. Затем пользуйтесь EXE или приложением macOS.
 
-**С beta.12.** При запуске через `.exe` или `.app` студия автоматически проверяет и устанавливает обновления программы.
-
-[Общий ZIP для ручного обновления](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.12/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.12.zip) · [Инструкция по запуску и обновлению](docs/RELEASE_LAUNCHERS.md)
+Проекты, загруженные файлы, экспорт и модели остаются в текущей установке. [Подробнее об установке и обновлении](docs/RELEASE_LAUNCHERS.md)
 
 ## 🚀 Первый запуск
 
