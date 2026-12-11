@@ -2,13 +2,14 @@
 
 Бесплатная локальная студия для синхронизации текста с вокалом, подготовки текстов к релизу, проверки Explicit и форматирования для Genius.
 
-**[🪟 Windows · EXE](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0-beta.14.exe)** · **[🍎 macOS · приложение](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0-beta.14.zip)** · **[📦 Общий ZIP](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.14.zip)**
+**[🪟 Установить на Windows](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0-beta.14.exe)** · **[🍎 Установить на macOS](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0-beta.14.zip)** · **[📦 ZIP для ручного обновления](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.14.zip)**
 
 ## ✨ Что нового в beta.14
 
-- 🎚️ Стандартный шаг таймингов — **50 мс**. Очистите поле «Шаг», чтобы вернуть это значение. Исправлены прокрутка при воспроизведении и проверка порядка строк.
-- 📝 Текст проходит через вычитку Apple Music и Explicit. Genius доступен отдельной вкладкой внутри «Текстов».
-- 📄 DOCX сохраняет метаданные трека и редакции. В Chrome новую редакцию можно записать в прежний файл после подтверждения.
+- 🎚️ Шаг таймингов — **50 мс**, с Shift — **150 мс**. Исправлены прокрутка при прослушивании и проверка порядка строк.
+- 📝 Apple Music → Explicit → версии для РФ и зарубежных площадок. Genius доступен отдельной вкладкой внутри «Текстов».
+- 📄 DOCX хранит данные трека и редакции. В Chrome можно подтвердить замену предыдущего файла.
+- 🔎 Explicit проверяет больше названий препаратов и сленга с учётом контекста.
 
 [📋 Релиз beta.14](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.14) · [📚 Все версии](https://github.com/plawzar/panda-music-karaoke/releases)
 
