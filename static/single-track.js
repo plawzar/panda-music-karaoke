@@ -83,16 +83,20 @@ function bindNumericInput(input, applyValue) {
 
 stepInput.value = boundaryStepMs;
 bindNumericInput(stepInput, (text) => {
-  const value = Number(text);
-  if (/^\d+$/.test(text) && isValidStep(value)) {
+  const value = text === '' ? defaultBoundaryStepMs : Number(text);
+  if ((text === '' || /^\d+$/.test(text)) && isValidStep(value)) {
     boundaryStepMs = value;
-    localStorage.setItem(stepPreference, String(value));
+    if (value === defaultBoundaryStepMs) localStorage.removeItem(stepPreference);
+    else localStorage.setItem(stepPreference, String(value));
     updateStepDisplay();
   }
   return boundaryStepMs;
 });
 const resume = byId('resume');
 const timingDownloads = { ttml: byId('export-ttml'), lrc: byId('export-lrc') };
+const exportDocx = byId('export-docx');
+const exportEditedLyrics = byId('download-edited-lyrics');
+const sendSyncToApple = byId('sync-send-to-apple');
 const edits = new Map();
 const autoShift = byId('auto-shift');
 const autoFollow = byId('auto-follow');
@@ -201,7 +205,7 @@ studio.addEventListener('keydown', (event) => {
 
 const help = {
   marking: ['Разметка таймингов', [
-    'Шаг задаёт, на сколько миллисекунд кнопки − и + меняют отметку. Shift утраивает шаг.',
+    'Шаг задаёт, на сколько миллисекунд кнопки − и + меняют отметку. Очисти поле, чтобы вернуть 50 мс. Shift утраивает шаг.',
     'Автосдвиг переносит следующие строки и их слоги на ту же величину при изменении границы.',
     'Автосмена ведёт выделение за воспроизведением. В ручной разметке пробелом строка меняется после отметки конца.',
   ]],
@@ -255,6 +259,7 @@ for (const control of [autoShift, autoFollow]) {
   control.checked = localStorage.getItem(key) === 'true';
   control.addEventListener('change', () => localStorage.setItem(key, String(control.checked)));
 }
+autoFollow.addEventListener('change', updatePlayhead);
 
 document.addEventListener('keydown', (event) => {
   if (studio.dataset.tool !== 'sync' || busy || !project || helpDialog.open || !lyricsPanel.hidden || event.altKey || !(event.ctrlKey || event.metaKey)
@@ -279,6 +284,8 @@ const savedMetadata = () => {
     artist: cleanMetadata(!track.artist || cleanMetadata(track.artist) === oldName?.[1] ? parsed.artist : track.artist),
     number: track.exportTrackNumber ?? parsed.number,
     language: project.language || 'ru',
+    trackId: track.lyricsTrackId || track.fileId || project.id,
+    sourceRevision: track.lyricsSourceRevision || null,
   };
 };
 const savedLines = () => project.tracks[0].lyrics.lines;
@@ -353,8 +360,9 @@ for (const [key, field] of Object.entries(metadataFields)) {
 }
 
 function validateTimeline() {
-  const counts = { missing: new Set(), invalid: new Set(), syllables: new Set(), overlaps: new Set(), timed: [], hasMarks: false };
+  const counts = { missing: new Set(), invalid: new Set(), outOfOrder: new Set(), syllables: new Set(), overlaps: new Set(), timed: [], hasMarks: false };
   const duration = audioDuration();
+  let latestStart = -Infinity;
   lines().forEach((_, index) => {
     const [line, ...parts] = currentRows(index);
     counts.hasMarks ||= line.start !== '' || line.end !== '';
@@ -371,6 +379,9 @@ function validateTimeline() {
     if (parts.some((part) => !validRange(part.start, part.end) || Number(part.start) < start || Number(part.end) > end)) {
       counts.syllables.add(index);
     }
+    const startMs = Math.round(start * 1000);
+    if (startMs < latestStart) counts.outOfOrder.add(index);
+    latestStart = Math.max(latestStart, startMs);
     counts.timed.push({ index, start, end });
   });
   let longest;
@@ -402,7 +413,7 @@ function fitSyllables(rows, start, end, repairedEnd) {
 function planTimingRepair(validation) {
   const fixes = new Map();
   const nextForVoice = new Map();
-  const timeline = [...validation.timed].sort((a, b) => a.start - b.start || a.index - b.index);
+  const timeline = validation.timed.filter(({ index }) => !validation.outOfOrder.has(index));
   const duration = audioDuration();
   const audioEnd = duration ? Math.round(duration * 1000) : Infinity;
   for (let position = timeline.length - 1; position >= 0; position--) {
@@ -437,18 +448,20 @@ function planTimingRepair(validation) {
   return fixes;
 }
 
-function repairMissingTimings(missing, historySaved = false) {
-  const first = Math.min(...missing);
+function repairIncompleteTimings(validation, historySaved = false) {
+  const targets = new Set([...validation.missing, ...validation.outOfOrder]);
+  const first = Math.min(...targets);
   const duration = audioDuration();
   // Give the recogniser a confirmed lyric and boundary to distinguish repeated passages.
   for (let index = first; index >= 0; index--) {
+    if (validation.outOfOrder.has(index)) continue;
     const { start, end } = currentRows(index)[0];
     if (start !== '' && Number(start) >= 0 && Number(start) < duration
         && (index === first || validRange(start, end))) {
-      return recheckTimeline(repairTimings, { fromStart: true, anchor: Number(start), offset: index }, missing, historySaved);
+      return recheckTimeline(repairTimings, { fromStart: true, anchor: Number(start), offset: index }, targets, historySaved);
     }
   }
-  return recheckTimeline(repairTimings, { fromStart: false, anchor: 0, offset: 0 }, missing, historySaved);
+  return recheckTimeline(repairTimings, { fromStart: false, anchor: 0, offset: 0 }, targets, historySaved);
 }
 
 repairTimings.addEventListener('click', () => {
@@ -456,7 +469,7 @@ repairTimings.addEventListener('click', () => {
   const validation = validateTimeline();
   const fixes = planTimingRepair(validation);
   if (!fixes.size) {
-    if (validation.missing.size) return repairMissingTimings(validation.missing);
+    if (validation.missing.size || validation.outOfOrder.size) return repairIncompleteTimings(validation);
     const firstIssue = firstTimingIssue(validation);
     if (Number.isFinite(firstIssue)) jumpToTimingIssue(firstIssue);
     return;
@@ -474,7 +487,7 @@ repairTimings.addEventListener('click', () => {
   for (const [index, rows] of fixes) setTimingDraft(index, rows);
   updateTimingDraft();
   const remaining = validateTimeline();
-  if (remaining.missing.size) return repairMissingTimings(remaining.missing, true);
+  if (remaining.missing.size || remaining.outOfOrder.size) return repairIncompleteTimings(remaining, true);
   const needsListening = hasTimingIssues(remaining);
   showStatus('timing-repair-status', 'Исправлено строк: ' + fixes.size + '. Проверь результат на слух.'
     + (removedSyllables ? ' Оставлены только тайминги строк, где отметки слогов нельзя было совместить с границами (' + removedSyllables + ').' : '')
@@ -482,11 +495,11 @@ repairTimings.addEventListener('click', () => {
 });
 
 function firstTimingIssue(counts) {
-  return Math.min(...counts.missing, ...counts.invalid, ...counts.syllables, ...counts.overlaps);
+  return Math.min(...counts.missing, ...counts.invalid, ...counts.outOfOrder, ...counts.syllables, ...counts.overlaps);
 }
 
 function hasTimingIssues(counts) {
-  return counts.missing.size || counts.invalid.size || counts.syllables.size || counts.overlaps.size;
+  return counts.missing.size || counts.invalid.size || counts.outOfOrder.size || counts.syllables.size || counts.overlaps.size;
 }
 
 function showValidation(counts) {
@@ -501,6 +514,7 @@ function showValidation(counts) {
   const groups = [
     ['Отметь начало или конец', counts.missing],
     ['Проверь начало и конец', counts.invalid],
+    ['Верни тайминги в порядок строк', counts.outOfOrder],
     ['Проверь границы слов и слогов', counts.syllables],
     ['Устрани пересечение строк', counts.overlaps],
   ];
@@ -606,7 +620,7 @@ function updateControls() {
   const timingBlocked = validation && hasTimingIssues(validation);
   const issuesSummary = byId('timing-issues-summary');
   const issueCount = validation?.hasMarks
-    ? new Set([...validation.missing, ...validation.invalid, ...validation.syllables, ...validation.overlaps]).size : 0;
+    ? new Set([...validation.missing, ...validation.invalid, ...validation.outOfOrder, ...validation.syllables, ...validation.overlaps]).size : 0;
   issuesSummary.textContent = issueCount ? 'Проверка таймингов · ' + issueCount : '';
   issuesSummary.hidden = !issueCount;
   const audioName = audioFile.files[0]?.name || reusableAudio?.filename;
@@ -636,7 +650,7 @@ function updateControls() {
 
   const exportHint = byId('sync-export-hint');
   const nextExport = busy ? 'Подожди, пока завершится операция.'
-    : timingBlocked ? 'Исправь отмеченные строки, чтобы скачать файлы.'
+    : timingBlocked ? 'Исправь отмеченные строки, чтобы скачать TTML и LRC.'
     : '';
   if (exportHint.textContent !== nextExport) exportHint.textContent = nextExport;
   exportHint.hidden = !nextExport;
@@ -649,10 +663,12 @@ function updateControls() {
     button.disabled = busy || !validation || Boolean(timingBlocked);
     button.setAttribute('aria-describedby', timingBlocked ? 'sync-export-hint validation' : 'sync-export-hint');
   }
+  exportDocx.disabled = busy || !project || !lines().length;
+  if (sendSyncToApple) sendSyncToApple.disabled = exportDocx.disabled;
   for (const [index, row] of [...lineList.children].entries()) {
     row.classList.toggle('is-rechecking', recheckOnlyLines ? recheckOnlyLines.has(index) : recheckFromLine !== undefined && index >= recheckFromLine);
     row.classList.toggle('timing-error', Boolean(validation?.hasMarks
-      && [validation.missing, validation.invalid, validation.syllables, validation.overlaps].some((group) => group.has(index))));
+      && [validation.missing, validation.invalid, validation.outOfOrder, validation.syllables, validation.overlaps].some((group) => group.has(index))));
   }
   for (const button of lineList.querySelectorAll('button')) button.disabled = busy || button.dataset.unset === 'true';
   for (const input of [...Object.values(metadataFields), autoShift, autoFollow]) input.disabled = busy;
@@ -664,7 +680,7 @@ function updateControls() {
   editLyrics.disabled = busy || !project;
   tapStamp.disabled = busy || !Number.isFinite(player.duration);
   lyricsEditor.disabled = busy;
-  byId('download-edited-lyrics').disabled = busy;
+  exportEditedLyrics.disabled = busy;
   updateRecheckControl();
   clearTimings.disabled = busy || !project || !lines().some((_, index) => {
     const [{ start, end }] = currentRows(index);
@@ -674,7 +690,8 @@ function updateControls() {
   if (validation) showValidation(validation);
   if (timingBlocked) {
     const canRepair = (validation.syllables.size || validation.overlaps.size) && planTimingRepair(validation).size > 0;
-    repairTimings.textContent = validation.missing.size ? 'Восстановить пропуски по аудио'
+    repairTimings.textContent = validation.outOfOrder.size ? 'Восстановить порядок по аудио'
+      : validation.missing.size ? 'Восстановить пропуски по аудио'
       : canRepair ? 'Автоисправить тайминги' : 'Перейти к строке ' + (firstTimingIssue(validation) + 1);
   }
   repairTimings.hidden = !timingBlocked || repairingFromAudio;
@@ -844,6 +861,12 @@ function placeUntimedLines(track) {
   track.lyrics.meta = { ...track.lyrics.meta, timingType: 'Line' };
 }
 
+function syncDocumentData(path, file, signal) {
+  const data = new FormData();
+  data.set('file', file);
+  return post('/api/lyrics-tools/' + path, data, signal).then(response => response.json());
+}
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const manualOnly = event.submitter === manual;
@@ -858,13 +881,19 @@ form.addEventListener('submit', async (event) => {
     updateControls();
     try {
       let text = lyricsText.value;
+      let nextMetadata = metadata;
       if (document) {
-        const data = new FormData();
-        data.append('file', document);
-        text = (await (await post('/api/lyrics-tools/source-text', data, controller.signal)).json()).text;
+        const source = await syncDocumentData('source-text', document, controller.signal);
+        const linked = source.metadata;
+        if (linked?.trackId && linked.trackId !== metadata.trackId
+            && !confirm('Документ относится к другому треку. Применить только его текст к текущей синхронизации?')) return;
+        text = source.text;
+        nextMetadata = linked?.trackId === metadata.trackId
+          ? linkedSyncMetadata({ ...linked, sourceRevision: linked.revision })
+          : { ...metadata, sourceRevision: null };
       }
       controller.signal.throwIfAborted();
-      applyLyricsText(text);
+      applyLyricsText(text, nextMetadata);
       lyricsFile.value = '';
       lyricsFile.dispatchEvent(new Event('change'));
       selectSidebarTab(narrowSync.matches ? workspaceTab : projectTab);
@@ -893,6 +922,12 @@ form.addEventListener('submit', async (event) => {
   updateControls();
   try {
     showStatus('sync-status', '');
+    const linked = !sameAudio && /\.docx$/i.test(document?.name || '')
+      ? (await syncDocumentData('document-metadata', document, signal).catch(() => {
+        signal.throwIfAborted();
+        return null;
+      }))?.metadata
+      : null;
     let uploaded;
     if (sameAudio) {
       uploaded = await (await post('/api/project/' + encodeURIComponent(project.id) + '/reuse_audio', {}, signal)).json();
@@ -918,6 +953,16 @@ form.addEventListener('submit', async (event) => {
       track.title = metadata.title;
       track.artist = metadata.artist;
       track.exportTrackNumber = metadata.number;
+      track.lyricsTrackId = metadata.trackId;
+      track.lyricsSourceRevision = metadata.sourceRevision;
+      if (track.title) pending.title = track.title;
+    } else if (linked?.trackId) {
+      const track = pending.tracks[0];
+      track.lyricsTrackId = linked.trackId;
+      track.lyricsSourceRevision = linked.revision;
+      if (linked.title) track.title = linked.title;
+      if (linked.artist) track.artist = linked.artist;
+      if (linked.number) track.exportTrackNumber = cleanTrackNumber(linked.number);
       if (track.title) pending.title = track.title;
     }
     placeUntimedLines(pending.tracks[0]);
@@ -1081,7 +1126,7 @@ function normaliseTrackTitle(value) {
 }
 
 function parseTrackFilename(filename) {
-  const trimExportSuffix = /\s+[-–—]\s+(?:караоке|текст для (?:синхронизации|релиза|Apple Music|Genius)|текст · (?:вне РФ · оригинал|RU · Clean))$/iu;
+  const trimExportSuffix = /\s+[-–—]\s+(?:караоке|текст (?:для (?:синхронизации|релиза|Genius)|(?:для )?Apple Music)|текст · (?:вне РФ · оригинал|RU · Clean))$/iu;
   const noExtension = cleanMetadata(filename).replace(/(?:\.(?:wav|wave|mp3|flac|m4a|aac|ogg|opus|aiff?|docx|txt|ttml|lrc|zip))+$/i, '');
   const stem = noExtension.replace(trimExportSuffix, '')
     .replace(/(?:\s*[-–—]\s*|\s+)(?:WAV|WAVE|MP3|FLAC|M4A|AAC|OGG|OPUS|AIFF)$/i, '');
@@ -1107,6 +1152,24 @@ function trackDownloadName(metadata, purpose, extension) {
 
 function currentStudioText() {
   return project ? { ...metadata, text: formatLyrics(lines()) } : null;
+}
+
+function linkedSyncMetadata(track) {
+  return {
+    ...metadata,
+    title: track.title === undefined ? metadata.title : normaliseTrackTitle(track.title),
+    artist: track.artist === undefined ? metadata.artist : cleanMetadata(track.artist),
+    number: track.number === undefined ? metadata.number : cleanTrackNumber(track.number),
+    sourceRevision: track.sourceRevision === undefined ? metadata.sourceRevision : track.sourceRevision,
+  };
+}
+
+function applyLinkedSyncText(track) {
+  if (busy || !project || typeof track?.text !== 'string' || !track.text.trim() || metadata.trackId !== track.trackId) return false;
+  if (!lyricsPanel.hidden && lyricsEditor.value !== formatLyrics(lines())) return false;
+  applyLyricsText(track.text, linkedSyncMetadata(track));
+  if (!lyricsPanel.hidden) setLyricsPanel(false);
+  return true;
 }
 
 async function findLastTrack() {
@@ -1363,9 +1426,17 @@ function retainedWordTimes(beforeText, afterText, syllables, timings) {
   return { syllables: kept.map(index => syllables[index]), timings: kept.map(index => timings[index]) };
 }
 
-function applyLyricsText(text) {
+function applyLyricsText(text, nextMetadata = metadata) {
   if (text === formatLyrics(lines())) {
     lyricsText.value = text;
+    if (JSON.stringify(metadata) !== JSON.stringify(nextMetadata)) {
+      rememberDraft();
+      metadata = nextMetadata;
+      metadataEdit = null;
+      showMetadata();
+      updateControls();
+      showStatus('result-status', 'Данные трека обновлены.');
+    }
     return;
   }
   const next = parseLyricsLayout(text);
@@ -1409,6 +1480,9 @@ function applyLyricsText(text) {
   });
 
   rememberDraft();
+  metadata = nextMetadata;
+  metadataEdit = null;
+  showMetadata();
   const previousActive = activeLine;
   edits.clear();
   setDraftLines(resultLines);
@@ -1428,16 +1502,27 @@ function applyLyricsText(text) {
   showStatus('result-status', ['Текст обновлён.', ...warnings].join(' '));
 }
 
-byId('download-edited-lyrics').addEventListener('click', () => {
-  const text = lyricsEditor.value;
-  if (!text.trim()) return;
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = trackDownloadName(metadata, 'текст для синхронизации', 'txt');
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-});
+async function exportLyricsDocument(text, statusId) {
+  if (busy || !text.trim()) return;
+  let failure;
+  busy = true;
+  updateControls();
+  try {
+    await exportLyricDocx({ text }, { ...metadata, stage: 'sync' }, 'текст для синхронизации');
+  } catch (error) {
+    failure = error.message;
+  } finally {
+    busy = false;
+    updateControls();
+    if (failure) {
+      showStatus(statusId, failure, true);
+      if (statusId === 'sync-export-hint') byId(statusId).classList.add('export-blocked');
+    } else if (statusId === 'lyrics-edit-error') showStatus(statusId, '');
+  }
+}
+
+exportEditedLyrics.addEventListener('click', () => exportLyricsDocument(lyricsEditor.value, 'lyrics-edit-error'));
+exportDocx.addEventListener('click', () => exportLyricsDocument(formatLyrics(lines()), 'sync-export-hint'));
 
 byId('lyrics-edit-form').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1700,12 +1785,62 @@ recheckTiming.addEventListener('click', async () => {
   return recheckTimeline(recheckTiming, getRecheckAnchor());
 });
 
-async function recheckTimeline(button, { fromStart, anchor, offset }, missing, historySaved = false) {
+function planRecheckSuggestions(suggestions, { fromStart, anchor, offset }, targets) {
+  const { outOfOrder, timed } = validateTimeline();
+  const duration = audioDuration();
+  const anchorMs = Math.round(anchor * 1000);
+  const cleared = new Set(timed.filter(({ index, start, end }) => !targets && index >= offset + Number(fromStart)
+    && Math.round(start * 1000) < anchorMs && (outOfOrder.has(index) || Math.round(end * 1000) <= anchorMs))
+    .map(({ index }) => index));
+  const original = new Map(timed.filter(({ index }) => !outOfOrder.has(index) && !cleared.has(index))
+    .map((range) => [range.index, range]));
+  const proposals = new Map();
+  for (const suggestion of suggestions) {
+    const rowIndex = offset + suggestion.index;
+    if (!Number.isInteger(suggestion.index) || rowIndex < offset || rowIndex >= lines().length) continue;
+    if (targets && !targets.has(rowIndex)) continue;
+    const existing = currentRows(rowIndex)[0];
+    if (!targets && suggestion.estimatedTiming && original.has(rowIndex) && !lines()[rowIndex].estimatedTiming) continue;
+    const keepPartial = targets && !outOfOrder.has(rowIndex);
+    const start = keepPartial && existing.start !== '' ? Number(existing.start) : suggestion.start;
+    const end = keepPartial && existing.end !== '' ? Number(existing.end) : suggestion.end;
+    if (!validRange(start, end) || Math.round(start * 1000) < anchorMs || (duration && end > duration + 0.001)) continue;
+    const keepParts = start === suggestion.start && end === suggestion.end
+      && syllableGroups(suggestion).every(({ time, duration }) => Number.isFinite(time) && duration > 0
+        && time >= Math.round(start * 1000) && time + duration <= Math.round(end * 1000));
+    proposals.set(rowIndex, { ...suggestion, start, end, rawSyllabi: keepParts ? suggestion.rawSyllabi : [],
+      adlibSyllabi: keepParts ? suggestion.adlibSyllabi : [] });
+  }
+
+  // Keep the original in-order rows if a proposed match collides with them.
+  // Retry after each rejection because the row may fall back to its original range.
+  while (proposals.size) {
+    let previous;
+    let rejected;
+    for (let index = 0; index < lines().length; index++) {
+      const proposal = proposals.get(index);
+      const range = proposal || original.get(index);
+      if (!range) continue;
+      if (previous && Math.round(range.start * 1000) < Math.round(previous.end * 1000) && (proposal || previous.proposal)) {
+        rejected = proposal && (!previous.proposal || !previous.proposal.estimatedTiming || proposal.estimatedTiming)
+          ? index : previous.index;
+        break;
+      }
+      if (!previous || range.end > previous.end) previous = { index, end: range.end, proposal };
+    }
+    if (rejected === undefined) break;
+    proposals.delete(rejected);
+  }
+  for (const index of proposals.keys()) cleared.delete(index);
+  return { applicable: Array.from(proposals.values()), cleared };
+}
+
+async function recheckTimeline(button, { fromStart, anchor, offset }, targets, historySaved = false) {
   setTapMode(false);
   repairingFromAudio = button === repairTimings;
   const fromInspector = repairingFromAudio;
   const text = lines().slice(offset).map(formatLineText);
-  const controller = beginOperation(button, missing ? 'Ищу пропущенные отметки по аудио…'
+  const controller = beginOperation(button, targets ? 'Восстанавливаю отметки по аудио…'
     : 'Сверяю с аудио строки ' + (offset + 1) + '–' + lines().length + '…');
   if (fromInspector) {
     const { container, stop } = activeOperations.get(controller);
@@ -1719,9 +1854,7 @@ async function recheckTimeline(button, { fromStart, anchor, offset }, missing, h
   const { signal } = controller;
   busy = true;
   recheckFromLine = offset;
-  recheckOnlyLines = missing;
-  const occupied = missing ? validateTimeline().timed : [];
-  const duration = audioDuration();
+  recheckOnlyLines = targets;
   updateControls();
   showStatus('result-status', '');
   try {
@@ -1729,30 +1862,18 @@ async function recheckTimeline(button, { fromStart, anchor, offset }, missing, h
       track_id: project.tracks[0].id, anchor, from_start: fromStart, language: metadata.language, lines: text,
     }, signal)).json();
     signal.throwIfAborted();
-    const applicable = suggestions.flatMap(suggestion => {
-      const rowIndex = offset + suggestion.index;
-      if (!Number.isInteger(suggestion.index) || rowIndex < offset || rowIndex >= lines().length) return [];
-      const { start, end } = currentRows(rowIndex)[0];
-      if (!missing) {
-        return !suggestion.estimatedTiming || !validRange(start, end) || lines()[rowIndex].estimatedTiming ? [suggestion] : [];
-      }
-      if (!missing.has(rowIndex)) return [];
-      const nextStart = start === '' ? suggestion.start : Number(start);
-      const nextEnd = end === '' ? suggestion.end : Number(end);
-      if (!validRange(nextStart, nextEnd) || nextStart < 0 || (duration && nextEnd > duration + 0.001)
-        || occupied.some(({ start, end }) =>
-          Math.round(nextStart * 1000) < Math.round(end * 1000) && Math.round(nextEnd * 1000) > Math.round(start * 1000))) return [];
-      occupied.push({ start: nextStart, end: nextEnd });
-      if (nextStart === suggestion.start && nextEnd === suggestion.end) return [suggestion];
-      return [{ ...suggestion, start: nextStart, end: nextEnd, rawSyllabi: [], adlibSyllabi: [] }];
-    });
-    if (!applicable.length) {
-      showStatus('result-status', missing ? 'По аудио не удалось восстановить пропуски. Нажми номер строки, чтобы поставить отметку вручную.'
+    const { applicable, cleared } = planRecheckSuggestions(suggestions, { fromStart, anchor, offset }, targets);
+    if (!applicable.length && !cleared.size) {
+      showStatus('result-status', targets ? 'По аудио не удалось восстановить отметки. Нажми номер строки, чтобы проверить её вручную.'
         : 'По аудио нет уверенных совпадений. Попробуй выбрать другую начальную отметку.');
       return;
     }
     const nextLines = [...lines()];
     if (!historySaved) rememberDraft();
+    for (const i of cleared) {
+      nextLines[i] = withoutTimings(nextLines[i]);
+      edits.delete(i);
+    }
     for (const { index, start, end, rawSyllabi, adlibSyllabi, estimatedTiming } of applicable) {
       const i = offset + index;
       nextLines[i] = { ...nextLines[i], start, end, rawSyllabi, adlibSyllabi, estimatedTiming,
@@ -1763,9 +1884,11 @@ async function recheckTimeline(button, { fromStart, anchor, offset }, missing, h
     updateTimingDraft();
     const estimated = applicable.filter((item) => item.estimatedTiming).length;
     const confirmed = applicable.length - estimated;
-    const missed = (missing?.size ?? text.length) - applicable.length;
-    const message = (missing ? `Восстановлено по аудио строк: ${applicable.length}.` : `Уточнено по аудио строк: ${confirmed}.`) + (estimated ? ` Примерных таймингов: ${estimated}.` : '')
-      + (missed ? (missing ? ` Осталось пропусков: ${missed}.` : ` С прежними таймингами: ${missed}.`) : '');
+    const missed = (targets?.size ?? text.length) - applicable.length - cleared.size;
+    const message = (targets ? `Восстановлено по аудио строк: ${applicable.length}.` : `Уточнено по аудио строк: ${confirmed}.`)
+      + (estimated ? ` Примерных таймингов: ${estimated}.` : '')
+      + (cleared.size ? ` Убраны отметки до выбранной позиции у строк: ${[...cleared].map(index => index + 1).join(', ')}.` : '')
+      + (missed ? (targets ? ` Осталось проверить: ${missed}.` : ` Без изменений: ${missed}.`) : '');
     showStatus('result-status', message);
   } catch (error) {
     showStatus('result-status', signal.aborted ? 'Перепроверка остановлена.' : error.message, !signal.aborted);
@@ -1796,7 +1919,8 @@ function renderTapHint() {
     ? row.start === '' && row.end === '' ? 'начало и конец' : row.start === '' ? 'начало' : row.end === '' ? 'конец' : ''
     : '';
   hint.textContent = tapping
-    ? 'Строка ' + (activeLine + 1) + (touchMarking.matches ? ' · ' + formatLineText(lines()[activeLine]) : ' · Пробел — ' + (tappedStart === null ? 'начало' : 'конец'))
+    ? 'Строка ' + (activeLine + 1) + (touchMarking.matches ? ' · ' + formatLineText(lines()[activeLine])
+      : tappedStart === null ? ' · Пробел — начало' : ' · Пробел — конец · Esc — отменить отметку')
     : missing ? `Строка ${activeLine + 1} · Отметь ${missing} кнопкой ⦿.`
     : touchMarking.matches ? 'Отметь границы выбранной строки при разметке.' : 'Пробел — начало и конец строки.';
 }
@@ -1925,18 +2049,39 @@ function updatePlayhead() {
   seek.disabled = !duration;
   seek.setAttribute('aria-valuetext', clock(player.currentTime));
   byId('play-time').textContent = clock(player.currentTime) + ' / ' + clock(duration);
-  if (autoFollow.checked && project && !tapping && !player.paused) {
-    const time = player.currentTime;
-    const next = lines().findLastIndex((_, index) => {
-      const { start, end } = currentRows(index)[0];
-      return validRange(start, end) && time >= Number(start) && time < Number(end);
-    });
-    if (next >= 0 && next !== activeLine) {
-      selectLine(next, true);
-      return;
+  if (autoFollow.checked && project && !busy && tappedStart === null && !player.paused) {
+    const { start, end } = currentRows(activeLine)[0];
+    const next = lineAtPlayhead(Math.round(player.currentTime * 1000), !tapping || validRange(start, end));
+    if (next >= 0) {
+      if (tapping) setTapMode(false);
+      if (next !== activeLine) {
+        selectLine(next, true);
+        return;
+      }
     }
   }
   drawWaveform();
+}
+
+function lineAtPlayhead(timeMs, includeGaps) {
+  let current = -1;
+  let previous = -1;
+  let currentStart = -Infinity;
+  let previousStart = -Infinity;
+  lines().forEach((_, index) => {
+    const { start, end } = currentRows(index)[0];
+    const startMs = Math.round(Number(start) * 1000);
+    if (!validRange(start, end) || startMs < 0 || startMs > timeMs) return;
+    if (startMs >= previousStart) {
+      previousStart = startMs;
+      previous = index;
+    }
+    if (timeMs < Math.round(Number(end) * 1000) && startMs >= currentStart) {
+      currentStart = startMs;
+      current = index;
+    }
+  });
+  return includeGaps && current < 0 ? previous : current;
 }
 
 seek.addEventListener('input', () => {
@@ -1997,6 +2142,7 @@ function updatePlayButton() {
   playButton.querySelector('span').textContent = paused ? 'Слушать' : 'Пауза';
 }
 player.addEventListener('play', updatePlayButton);
+player.addEventListener('play', updatePlayhead);
 player.addEventListener('pause', updatePlayButton);
 new ResizeObserver(drawWaveform).observe(byId('wave'));
 
@@ -2021,6 +2167,10 @@ function playLine(index) {
   if (!Number.isFinite(player.duration)) return;
   const from = Math.max(0, Number(start));
   if (from >= player.duration) return;
+  if (tapping) {
+    setTapMode(false);
+    renderLineList();
+  }
   player.currentTime = from;
   player.play().catch(() => {
     showStatus('result-status', 'Не удалось запустить воспроизведение.', true);
@@ -2140,9 +2290,7 @@ async function restoreSyncWorkspace(state) {
 studioDraft.register('sync', captureSyncWorkspace, restoreSyncWorkspace);
 lyricsEditor.addEventListener('input', () => studioDraft.save('sync'));
 
-const nativeStop = byId('native-stop');
 fetch('/api/studio/native').then(response => response.ok ? response.json() : null).then(info => {
-  nativeStop.hidden = !info?.can_stop;
   if (!info?.can_stop) return;
   const tab = crypto.randomUUID();
   const reportTab = action => fetch('/api/studio/tabs/' + tab + '/' + action, {
@@ -2156,19 +2304,3 @@ fetch('/api/studio/native').then(response => response.ok ? response.json() : nul
     if (event.persisted) reportTab('open');
   });
 }).catch(() => {});
-
-nativeStop.addEventListener('click', async () => {
-  const running = Boolean(studio.querySelector('.operation'));
-  const question = running ? 'Обработка ещё идёт. Завершить работу студии?' : 'Завершить работу студии?';
-  if (!confirm(question)) return;
-  try {
-    nativeStop.disabled = true;
-    const response = await fetch('/api/studio/stop', { method: 'POST', headers: { 'X-Panda-Studio': 'stop' } });
-    if (!response.ok) throw new Error('Не удалось завершить работу студии.');
-    nativeStop.textContent = 'Студия остановлена. Можно закрыть вкладку.';
-    player.pause();
-  } catch {
-    nativeStop.disabled = false;
-    nativeStop.textContent = 'Повторить завершение работы';
-  }
-});

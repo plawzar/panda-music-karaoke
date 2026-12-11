@@ -340,14 +340,13 @@ def _streaming_timing_error(segments):
             return f"Проверь начало и конец строки {number}."
         intervals.append((start, end, number))
 
-    previous_end = 0
-    previous_number = 0
-    for start, end, number in sorted(intervals):
+    previous_start = previous_end = 0
+    for start, end, number in intervals:
+        if start < previous_start:
+            return f"Тайминги строки {number} идут раньше предыдущей. Проверь порядок строк."
         if start < previous_end:
-            first, second = sorted((previous_number, number))
-            return f"Скачивание заблокировано. Исправь пересечение строк {first} и {second}."
-        previous_end = end
-        previous_number = number
+            return f"Скачивание заблокировано. Исправь пересечение строк {number - 1} и {number}."
+        previous_start, previous_end = start, end
     return None
 
 

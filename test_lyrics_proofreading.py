@@ -1,6 +1,8 @@
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 from lyrics_tools import proofread_distribution
 
 
@@ -51,3 +53,66 @@ class DistributionProofreadingTests(IsolatedAsyncioTestCase):
                 (9, "она идеальна, ей не нужен make up?", "Пунктуация"),
             ],
         )
+
+    async def test_russian_punctuation_and_hyphenation_work_without_the_model(self):
+        rows = [
+            "Можешь позвонить, я возьму если я живой",
+            "Конечно, он по лучше чем я, но кто его блять, найдёт",
+            "Я ушёл только если ты уйдёшь",
+            "Я вижу что — то странное",
+            "Кому нибудь достанется свет",
+            "Иду куда то далеко",
+            "Что то слово значит?",
+            "Я знаю, что то самое слово",
+            "И если ты уйдёшь",
+            "Кто видел блядь на улице?",
+            "Он ушёл, если смог",
+            "Он вышел по лучше освещённой улице",
+            "Он блядь не понял",
+            "Блядь ты зачем пришёл",
+            "Он сказал блядь",
+            "Мне блядь холодно",
+            "Если ты предашь меня вспорю тебе живот",
+            "Если ты знаешь где я живу",
+            "Если ты знаешь, я больше не жду",
+        ]
+        with patch("lyrics_tools.complete", side_effect=HTTPException(503)):
+            result = await proofread_distribution(rows)
+
+        self.assertFalse(result["model_checked"])
+        self.assertEqual(
+            [(item["line"], item["text"]) for item in result["suggestions"]],
+            [
+                (1, "Можешь позвонить, я возьму, если я живой"),
+                (2, "Конечно, он получше, чем я, но кто его, блять, найдёт"),
+                (3, "Я ушёл, только если ты уйдёшь"),
+                (4, "Я вижу что-то странное"),
+                (5, "Кому-нибудь достанется свет"),
+                (6, "Иду куда-то далеко"),
+                (13, "Он, блядь, не понял"),
+                (14, "Блядь, ты зачем пришёл"),
+                (16, "Мне, блядь, холодно"),
+                (17, "Если ты предашь меня, вспорю тебе живот"),
+            ],
+        )
+
+    async def test_model_spelling_guard_retains_lyrics_and_names(self):
+        rows = [
+            "Я неправельно понял",
+            "Я вижу караван",
+            "Я встретил Олесю",
+            "Всё было по-другому",
+        ]
+        corrections = [
+            {"line": 1, "text": "Я неправильно понял."},
+            {"line": 2, "text": "Я вижу караван?"},
+            {"line": 3, "text": "Я встретил Алесю"},
+            {"line": 4, "text": "Всё было иначе"},
+        ]
+        with patch("lyrics_tools.complete", return_value={"corrections": corrections}) as complete:
+            result = await proofread_distribution(rows)
+
+        self.assertEqual(complete.await_args.args[2]["spelling_candidates"], [[1, ["неправельно"]]])
+        self.assertEqual(result["suggestions"], [
+            {"line": 1, "before": rows[0], "text": "Я неправильно понял", "reason": "Орфография"},
+        ])

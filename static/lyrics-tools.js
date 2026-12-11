@@ -4,7 +4,7 @@ const toolTabs = [...document.querySelectorAll('.studio-tabs [data-tool]')];
 const syncToolTab = byId('studio-sync-tab');
 const textsTab = byId('studio-texts-tab');
 const textNavigation = byId('studio-text-navigation');
-const textToolTabs = toolTabs.filter(tab => tab !== syncToolTab);
+const textToolTabs = [...textNavigation.querySelectorAll('[data-tool]')];
 let currentTextTool;
 const reviewForm = byId('review-form');
 const geniusForm = byId('genius-form');
@@ -13,7 +13,9 @@ const reviewSoundToggle = byId('review-sound-toggle');
 const geniusResult = byId('genius-result');
 const copyGenius = byId('copy-genius');
 const reviewResults = byId('review-results');
+const reviewPolicyVersion = 15;
 let reviewing = false;
+let reviewFromAppleMusic = false;
 const reviewSubmit = reviewForm.querySelector('button[type="submit"]');
 const reviewRecheck = byId('review-recheck');
 let reviewDraftState;
@@ -90,20 +92,39 @@ window.addEventListener('pagehide', stopReviewSound);
 
 let recheckReviewResult;
 
+function reviewNeedsUpdate() {
+  return reviewDraftState && reviewDraftState.result.policyVersion !== reviewPolicyVersion;
+}
+
 function updateReviewInput() {
   reviewDownload.disabled = reviewing || downloadingReview || !reviewDraftState;
-  updateTextAction(reviewForm, reviewSubmit, reviewing, Boolean(recheckReviewResult), 'Проверить текст', downloadingReview);
+  updateTextAction(reviewForm, reviewSubmit, reviewing, Boolean(recheckReviewResult), 'Проверить и создать версии', downloadingReview);
+  reviewSubmit.disabled ||= !reviewFromAppleMusic;
+  byId('review-source-panel').hidden = !reviewFromAppleMusic;
+  byId('review-open-apple').textContent = !reviewFromAppleMusic && currentTextSource(reviewForm)
+    ? 'Перенести прежний исходник в Apple Music' : 'К форматировке Apple Music';
+  showStatus('review-policy-status', reviewNeedsUpdate() && !reviewing
+    ? 'Результат сохранён по прежним правилам. Перепроверь оригинал, чтобы обновить обе версии.' : '');
+  const updatedApple = reviewFromAppleMusic && distributionDocument?.exportMetadata?.trackId === textTracks.get(reviewForm)?.trackId
+    && Boolean(distributionResult.value.trim()) && distributionResult.value.trim() !== currentTextSource(reviewForm);
+  showStatus('review-lineage-status', updatedApple ? 'Текст Apple Music изменился после передачи в Explicit.' : '');
+  const refresh = byId('refresh-review-source');
+  refresh.hidden = !updatedApple;
+  refresh.disabled = !updatedApple || sendToReview.disabled;
 }
 
 const pendingTextPastes = new WeakSet();
 const processedSources = new WeakMap();
+const processedTrackIds = new WeakMap();
+const textTracks = new WeakMap();
 const recheckedResults = new WeakSet();
 
-function setExportMetadata(form, { artist, title, number }) {
+function setExportMetadata(form, { artist, title, number, trackId, sourceRevision, syncSourceText }) {
   if (!form.elements.artist) return;
   form.elements.artist.value = artist || '';
   form.elements.name.value = title || '';
   form.elements.number.value = cleanTrackNumber(number);
+  textTracks.set(form, { trackId: trackId || crypto.randomUUID(), sourceRevision, syncSourceText });
 }
 
 function fileExportMetadata(file) {
@@ -111,7 +132,9 @@ function fileExportMetadata(file) {
 }
 
 function sourceExportMetadata(form) {
+  if (!textTracks.has(form)) textTracks.set(form, { trackId: crypto.randomUUID() });
   return {
+    ...textTracks.get(form),
     artist: cleanMetadata(form.elements.artist.value),
     title: normaliseTrackTitle(form.elements.name.value),
     number: cleanTrackNumber(form.elements.number.value),
@@ -122,11 +145,57 @@ function currentTextSource(form) {
   return form.querySelector('input[type="file"]').files[0] || form.elements.text.value.trim();
 }
 
+function matchesProcessedSource(form, source = currentTextSource(form)) {
+  return processedSources.has(form) && processedSources.get(form) === source
+    && processedTrackIds.get(form) === textTracks.get(form)?.trackId;
+}
+
+function rememberProcessedSource(form, source, metadata) {
+  processedSources.set(form, source);
+  processedTrackIds.set(form, metadata.trackId);
+}
+
+function legacyExportMetadata(form, metadata = {}) {
+  if (metadata.trackId) return metadata;
+  return { ...metadata, trackId: processedTrackIds.get(form) || sourceExportMetadata(form).trackId };
+}
+
+async function lyricTextRevision(text) {
+  const bytes = new TextEncoder().encode(text.replace(/\r\n?/g, '\n'));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function processingMetadata(form, source, signal) {
+  const initial = sourceExportMetadata(form);
+  if (!(source instanceof File)) {
+    return { ...initial, sourceRevision: initial.sourceRevision || await lyricTextRevision(source) };
+  }
+  if (!/\.docx$/i.test(source.name)) return initial;
+  const data = new FormData();
+  data.set('file', source);
+  let document;
+  try {
+    ({ metadata: document } = await requestLyricsTool('document-metadata', data, signal));
+  } catch {
+    signal.throwIfAborted();
+    return initial;
+  }
+  if (!document?.trackId) return initial;
+  const latest = currentTextSource(form) === source ? sourceExportMetadata(form) : initial;
+  const imported = { ...latest, trackId: document.trackId, sourceRevision: document.revision };
+  for (const field of ['title', 'artist', 'number']) {
+    if (initial[field] === latest[field] && typeof document[field] === 'string') imported[field] = document[field];
+  }
+  if (currentTextSource(form) === source) setExportMetadata(form, imported);
+  return imported;
+}
+
 function updateTextAction(form, button, busy, available, initialLabel, downloading = false) {
   const source = currentTextSource(form);
   const panel = form.closest('.text-tool');
   const hasResult = available || Boolean(panel.querySelector('.result-disclosure textarea:not([hidden])'));
-  const replacement = hasResult && source && processedSources.get(form) !== source;
+  const replacement = hasResult && source && !matchesProcessedSource(form, source);
   const tool = form.id.replace(/-form$/, '');
   const recheck = byId(tool + '-recheck');
   button.disabled = busy || !source;
@@ -141,6 +210,7 @@ function updateTextAction(form, button, busy, available, initialLabel, downloadi
   const importMessage = busy ? ''
     : failure && (!hasResult || replacement) ? status.textContent
     : !hasResult && !status.hidden ? status.textContent
+    : tool === 'review' && !reviewFromAppleMusic ? 'Передай вычитанный текст из Apple Music.'
     : !source ? 'Вставь текст или прикрепи DOCX/TXT.'
     : replacement ? 'После замены можно будет скачать новый результат.'
     : '';
@@ -163,7 +233,7 @@ function updateTextAction(form, button, busy, available, initialLabel, downloadi
   const filename = form.querySelector('[data-filename-preview]');
   const metadata = sourceExportMetadata(form);
   const purpose = tool === 'review' ? (reviewDraftState?.version === 1 ? 'текст · RU · Clean' : 'текст · вне РФ · оригинал')
-    : tool === 'distribution' ? 'текст для релиза' : 'текст для Genius';
+    : tool === 'distribution' ? 'текст Apple Music' : 'текст для Genius';
   filename.hidden = !metadata.title && !metadata.artist && !metadata.number;
   filename.textContent = filename.hidden ? '' : trackDownloadName(metadata, purpose, 'docx');
   studioDraft.save(form.id.replace(/-form$/, ''));
@@ -171,7 +241,7 @@ function updateTextAction(form, button, busy, available, initialLabel, downloadi
 
 function confirmSourceProcessing(form, source, draftChanged) {
   if (!processedSources.has(form)) return true;
-  if (processedSources.get(form) !== source) {
+  if (!matchesProcessedSource(form, source)) {
     return confirm('Заменить весь исходный текст? После проверки новый результат заменит текущий вместе с ручными правками.');
   }
   return !(draftChanged || recheckedResults.has(form)) || confirm('Проверить исходный текст заново? Ручные правки результата будут заменены.');
@@ -198,6 +268,7 @@ function finishTextOperation(form, controller) {
 
 function restoreTextAttachment(input) {
   const field = input.closest('.text-source-field');
+  if (!field) return;
   const filename = field.querySelector('[data-source-filename]');
   const clear = field.querySelector('[data-source-clear]');
   filename.textContent = filename.title = input.files[0]?.name || '';
@@ -221,6 +292,7 @@ for (const field of document.querySelectorAll('.text-source-field')) {
     if (input.files.length) {
       text.value = '';
       setExportMetadata(text.form, fileExportMetadata(input.files[0]));
+      if (input !== lyricsFile) replaceHistoryBaseline(text);
     }
     showAttachments();
     if (input !== lyricsFile) recordTextChange(field.closest('.text-tool'));
@@ -419,37 +491,12 @@ function placeStudioAbout(tab) {
 }
 narrowTextPane.addEventListener('change', () => placeStudioAbout(toolTabs.find(tab => tab.dataset.tool === studio.dataset.tool)));
 
-function shareTextSource(tool) {
-  if (!currentTextTool || currentTextTool === tool) return false;
-  const previous = byId(currentTextTool + '-form');
-  const next = byId(tool + '-form');
-  const previousFile = previous.querySelector('input[type="file"]');
-  const nextFile = next.querySelector('input[type="file"]');
-  const file = previousFile.files[0];
-  const nextAttachment = nextFile.files[0];
-  const text = previous.elements.text.value;
-  const metadata = sourceExportMetadata(previous);
-  const oldMetadata = sourceExportMetadata(next);
-  const sameFile = file === nextAttachment || (file && nextAttachment && file.name === nextAttachment.name
-    && file.size === nextAttachment.size && file.lastModified === nextAttachment.lastModified);
-  if (!sameFile) nextFile.files = previousFile.files;
-  const changed = !sameFile || next.elements.text.value !== text
-    || metadata.title !== oldMetadata.title || metadata.artist !== oldMetadata.artist || metadata.number !== oldMetadata.number;
-  if (!changed) return false;
-  next.elements.text.value = text;
-  setExportMetadata(next, metadata);
-  restoreTextAttachment(nextFile);
-  replaceHistoryBaseline(next.elements.text);
-  return true;
-}
-
 function openStudioTool(tab) {
-  const textual = tab !== syncToolTab;
-  const sourceChanged = textual && shareTextSource(tab.dataset.tool);
-  if (textual) currentTextTool = tab.dataset.tool;
-  textNavigation.hidden = !textual;
-  textsTab.setAttribute('aria-selected', String(textual));
-  textsTab.tabIndex = textual ? 0 : -1;
+  const isTextTool = textToolTabs.includes(tab);
+  if (isTextTool) currentTextTool = tab.dataset.tool;
+  textNavigation.hidden = !isTextTool;
+  textsTab.setAttribute('aria-selected', String(isTextTool));
+  textsTab.tabIndex = isTextTool ? 0 : -1;
   placeStudioAbout(tab);
   studio.dataset.tool = tab.dataset.tool;
   reviewSoundToggle.hidden = tab.dataset.tool !== 'review';
@@ -469,10 +516,13 @@ function openStudioTool(tab) {
     button.hidden = !trackAvailable;
     button.disabled = !trackAvailable;
   }
-  if (textual) {
-    if (sourceChanged) selectTextPane(byId(tab.getAttribute('aria-controls')), 'source');
+  if (tab !== syncToolTab) {
     const updateInput = { review: updateReviewInput, distribution: updateDistributionInput, genius: updateGeniusInput };
     updateInput[tab.dataset.tool]();
+  }
+  if (tab.dataset.tool === 'review' && reviewNeedsUpdate() && !reviewDraftState.drafts.some(Boolean)) {
+    const source = currentTextSource(reviewForm);
+    if (!source || matchesProcessedSource(reviewForm, source)) recheckReviewResult?.(0, true);
   }
   studioDraft.save('tool');
 }
@@ -502,26 +552,42 @@ for (const tabs of [[syncToolTab, textsTab], textToolTabs]) {
   });
 }
 
+async function useCurrentStudioText(form) {
+  const track = currentStudioText();
+  const input = form.querySelector('input[type="file"]');
+  if (!track || busy || input.disabled) return false;
+  const previous = currentTextSource(form);
+  const sameTrack = textTracks.get(form)?.trackId === track.trackId;
+  if (previous && (!sameTrack || previous !== track.text.trim())
+      && !confirm('Взять текст из трека «' + track.title + '» вместо текущего исходника?')) return false;
+  const sourceRevision = await linkedDocumentRevision(track.text, { ...track, stage: 'sync' });
+  if (input.disabled || currentTextSource(form) !== previous || currentStudioText()?.trackId !== track.trackId
+      || currentStudioText()?.text !== track.text) return false;
+  setExportMetadata(form, { ...track, sourceRevision, syncSourceText: track.text });
+  form.elements.text.value = track.text;
+  if (!sameTrack) replaceHistoryBaseline(form.elements.text);
+  form.elements.text.dispatchEvent(new Event('input', { bubbles: true }));
+  form.elements.text.closest('details').open = true;
+  if (form === distributionForm) showStatus('distribution-source-status', 'Источник — трек «' + track.title + '».');
+  return true;
+}
+
 for (const button of document.querySelectorAll('[data-use-track]')) {
-  button.addEventListener('click', () => {
-    const track = currentStudioText();
-    if (!track) return;
-    const form = button.form;
-    const input = form.querySelector('input[type="file"]');
-    if (input.disabled) return;
-    const hasOtherSource = input.files.length || (form.elements.text.value.trim() && form.elements.text.value !== track.text);
-    if (hasOtherSource && !confirm('Заменить исходник текстом из трека «' + track.title + '»? Готовый результат пока останется прежним.')) return;
-    setExportMetadata(form, track);
-    form.elements.text.value = track.text;
-    form.elements.text.dispatchEvent(new Event('input', { bubbles: true }));
-    form.elements.text.closest('details').open = true;
-    form.elements.text.focus();
-    if (form === distributionForm) showStatus('distribution-source-status', 'Источник: трек «' + track.title + '».');
+  button.addEventListener('click', async () => {
+    try {
+      if (await useCurrentStudioText(button.form)) button.form.elements.text.focus();
+    } catch (error) {
+      const tool = button.form.id.replace('-form', '');
+      showStatus(tool + '-status', error.message, true);
+      (tool === 'distribution' ? updateDistributionInput : updateGeniusInput)();
+    }
   });
 }
 
 async function requestLyricsTool(tool, body, signal) {
-  const response = await fetch('/api/lyrics-tools/' + tool, { method: 'POST', body, signal });
+  const options = body instanceof FormData
+    ? { body } : { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } };
+  const response = await fetch('/api/lyrics-tools/' + tool, { method: 'POST', signal, ...options });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(typeof error.detail === 'string' ? error.detail : 'Не удалось обработать текст.');
@@ -534,13 +600,19 @@ function makeLyricDocx(data) {
   return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 
-function downloadDocx(data, filename) {
-  const link = document.createElement('a');
-  const url = URL.createObjectURL(makeLyricDocx(data));
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+function lyricDocumentIdentity({ trackId, stage, title, artist, number, sourceRevision }) {
+  return { trackId, stage, title, artist, number, sourceRevision };
+}
+
+async function linkedDocumentRevision(text, metadata) {
+  const result = await requestLyricsTool('document-revision', { text, metadata: lyricDocumentIdentity(metadata) });
+  return result.metadata.revision;
+}
+
+async function exportLyricDocx(content, fields, purpose) {
+  const metadata = lyricDocumentIdentity(fields);
+  const result = await requestLyricsTool('export-document', { ...content, metadata });
+  return saveLyricExport(makeLyricDocx(result.data), trackDownloadName(metadata, purpose, 'docx'), result.metadata);
 }
 
 const reviewDownload = byId('download-review');
@@ -550,21 +622,16 @@ reviewDownload.addEventListener('click', async () => {
   const { result, drafts, version } = reviewDraftState;
   const purpose = version === 0 ? 'текст · вне РФ · оригинал' : 'текст · RU · Clean';
   const fallback = result.exportMetadata || { title: result.name };
-  const metadata = currentTextSource(reviewForm) === processedSources.get(reviewForm)
-    ? sourceExportMetadata(reviewForm) : fallback;
+  const metadata = matchesProcessedSource(reviewForm)
+    ? { ...sourceExportMetadata(reviewForm), sourceRevision: fallback.sourceRevision } : fallback;
   downloadingReview = true;
   updateReviewInput();
   try {
-    let data = result.documents[version].data;
-    if (drafts[version]) {
-      const response = await fetch('/api/lyrics-tools/review/document', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(drafts[version].rows),
-      });
-      if (!response.ok) throw new Error('Не удалось скачать отредактированный текст.');
-      data = (await response.json()).data;
+    const rows = (drafts[version]?.rows || result.documents[version].lines)
+      .map(row => row.map(([text, color]) => [text, version === 0 && color ? color : null]));
+    if (await exportLyricDocx({ rows }, { ...metadata, stage: version === 0 ? 'explicit-original' : 'explicit-clean' }, purpose)) {
+      showStatus('review-status', 'DOCX сохранён.');
     }
-    downloadDocx(data, trackDownloadName(metadata, purpose, 'docx'));
   } catch (error) {
     showStatus('review-status', error.message, true);
   } finally {
@@ -604,7 +671,8 @@ function reviewEditorRows(editor) {
 function showReviewTrack(result, drafts = [], initialVersion = 0) {
   reviewDraftState = { result, drafts, version: initialVersion };
   const card = document.createElement('article');
-  const exportMetadata = result.exportMetadata || { title: result.name };
+  const exportMetadata = legacyExportMetadata(reviewForm, result.exportMetadata || { title: result.name });
+  result.exportMetadata = exportMetadata;
   const title = [exportMetadata.artist, exportMetadata.title].filter(Boolean).join(' — ') || result.name;
   const previewControls = document.createElement('div');
   previewControls.className = 'review-preview-controls';
@@ -630,7 +698,7 @@ function showReviewTrack(result, drafts = [], initialVersion = 0) {
   const previews = result.documents.map((_, index) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = index === 0 ? 'Оригинал' : 'Clean';
+    button.textContent = index === 0 ? 'Зарубежные · Оригинал' : 'РФ · Clean';
     button.addEventListener('click', () => showPreview(index));
     previewControls.append(button);
     return button;
@@ -644,7 +712,7 @@ function showReviewTrack(result, drafts = [], initialVersion = 0) {
     const versionLabel = index === 0 ? 'Оригинал' : 'Clean';
     const hint = byId('review-export-hint');
     hint.dataset.ready = index === 0 ? 'Оригинал с пометками' : 'Clean без красных фрагментов';
-    reviewDownload.setAttribute('aria-label', 'Скачать DOCX · ' + versionLabel);
+    reviewDownload.setAttribute('aria-label', 'Сохранить DOCX · ' + versionLabel);
     reviewRecheck.textContent = index === 0 ? 'Перепроверить оригинал' : 'Перепроверить Clean';
     preview.setAttribute('aria-label', versionLabel);
     updateReviewInput();
@@ -669,9 +737,8 @@ function showReviewTrack(result, drafts = [], initialVersion = 0) {
     showReviewNotes(cleanReport || result);
   }
   if (previews.length) showPreview(initialVersion);
-  recheckReviewResult = () => {
+  recheckReviewResult = (version = activeVersion, keepSelection = false) => {
     if (reviewing) return;
-    const version = activeVersion;
     const rows = drafts[version]?.rows || result.documents[version].lines;
     const text = rows.map(row => row.map(([part]) => part).join('')).join('\n');
     if (!text.trim()) {
@@ -679,12 +746,11 @@ function showReviewTrack(result, drafts = [], initialVersion = 0) {
       return;
     }
     if (version === 0 && drafts[1] && !confirm('Перепроверить «Оригинал»? Ручные правки версии Clean будут заменены.')) return;
-    const currentSource = currentTextSource(reviewForm);
-    const metadata = processedSources.has(reviewForm) && currentSource === processedSources.get(reviewForm)
-      ? sourceExportMetadata(reviewForm) : exportMetadata;
-    runReview(null, {
+    const metadata = matchesProcessedSource(reviewForm)
+      ? { ...sourceExportMetadata(reviewForm), sourceRevision: exportMetadata.sourceRevision } : exportMetadata;
+    runReview({
       text, exportMetadata: metadata, version,
-      show: version === 0 ? showReviewTrack : (checked) => showReviewTrack({
+      show: version === 0 ? (checked) => showReviewTrack(checked, [], keepSelection ? activeVersion : 0) : (checked) => showReviewTrack({
         ...result, name: checked.name, exportMetadata: checked.exportMetadata, documents: [result.documents[0], checked.documents[1]],
         cleanReport: { marked: checked.marked, title_mentions: checked.title_mentions, suggestions: checked.suggestions },
       }, [drafts[0]], 1),
@@ -757,24 +823,23 @@ function showReviewNotes(result) {
   reviewNotes.hidden = !reviewNotesContent.childElementCount;
 }
 
-async function runReview(file, resultInput) {
+async function runReview(resultInput) {
   if (reviewing) return;
-  const source = file || reviewForm.elements.text.value.trim();
+  const source = currentTextSource(reviewForm);
   if (!resultInput && !confirmSourceProcessing(reviewForm, source, Boolean(reviewResults.querySelector('[data-edited]')))) return;
   const currentPreview = reviewResults.querySelector('.review-preview');
   let changedDuringReview = false;
   const trackEdit = () => { changedDuringReview = true; };
   currentPreview?.addEventListener('input', trackEdit);
   reviewing = true;
-  reviewFile.disabled = true;
   updateReviewInput();
+  updateDistributionInput();
   const controller = beginOperation(resultInput ? reviewRecheck : reviewSubmit, resultInput ? 'Перепроверяю выбранную версию…' : 'Проверяю текст…');
   const { signal } = controller;
   const data = new FormData();
   const exportMetadata = resultInput?.exportMetadata ?? sourceExportMetadata(reviewForm);
   data.set('name', exportMetadata.title);
-  if (file) data.set('file', file);
-  else data.set('text', resultInput?.text ?? reviewForm.elements.text.value);
+  data.set('text', resultInput?.text ?? reviewForm.elements.text.value);
   showStatus('review-status', '');
   let cue;
   let reviewSucceeded = false;
@@ -786,13 +851,15 @@ async function runReview(file, resultInput) {
       void playReviewSound(cue);
     }
     const checker = await fetch('/api/lyrics-tools/review', { signal });
-    if (!checker.ok || (await checker.json()).policyVersion !== 11) {
+    if (!checker.ok || (await checker.json()).policyVersion !== reviewPolicyVersion) {
       throw new Error('Студия запущена со старым проверщиком. Перезапусти её, чтобы использовать словарь.');
     }
     const result = await requestLyricsTool('review', data, signal);
     signal.throwIfAborted();
-    result.exportMetadata = { ...exportMetadata, title: exportMetadata.title || result.name };
-    if (!Array.isArray(result.suggestions)) {
+    const sourceRevision = exportMetadata.sourceRevision || await lyricTextRevision(data.get('text'));
+    signal.throwIfAborted();
+    result.exportMetadata = { ...exportMetadata, sourceRevision, title: exportMetadata.title || result.name };
+    if (result.policyVersion !== reviewPolicyVersion || !Array.isArray(result.suggestions)) {
       throw new Error('Студия запущена со старым проверщиком. Перезапусти её, чтобы использовать словарь.');
     }
     if (changedDuringReview) {
@@ -806,10 +873,10 @@ async function runReview(file, resultInput) {
     }
     else {
       showReviewTrack(result);
-      processedSources.set(reviewForm, source);
+      rememberProcessedSource(reviewForm, source, exportMetadata);
       recheckedResults.delete(reviewForm);
     }
-    if (resultInput || currentTextSource(reviewForm) === source) revealTextToolResult('review');
+    if (resultInput || matchesProcessedSource(reviewForm)) revealTextToolResult('review');
     reviewSucceeded = true;
   } catch (error) {
     showStatus('review-status', signal.aborted ? 'Проверка остановлена.' : error.message, !signal.aborted);
@@ -818,21 +885,16 @@ async function runReview(file, resultInput) {
     if (cue && activeReviewCue === cue && (!reviewSucceeded || !cue.source)) stopReviewSound();
     currentPreview?.removeEventListener('input', trackEdit);
     reviewing = false;
-    reviewFile.disabled = false;
     updateReviewInput();
-    finishTextOperation(reviewForm, controller);
+    updateDistributionInput();
+    endOperation(controller);
   }
 }
 
-reviewFile.addEventListener('change', () => {
-  const [file] = reviewFile.files;
-  if (file) runReview(file);
-  else updateReviewInput();
-});
 reviewForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (reviewSubmit.disabled) return;
-  runReview(reviewFile.files[0]);
+  runReview();
 });
 
 reviewRecheck.addEventListener('click', () => recheckReviewResult?.());
@@ -843,15 +905,31 @@ const distributionResult = byId('distribution-result');
 const distributionSubmit = distributionForm.querySelector('button[type="submit"]');
 const distributionRecheck = byId('distribution-recheck');
 const distributionActions = byId('distribution-actions');
+const sendToReview = byId('send-to-review');
+const sendToSync = byId('send-to-sync');
 let distributionDocument;
+let distributionChecked = false;
 
 function updateDistributionInput() {
   const hasText = Boolean(distributionResult.value.trim());
   distributionDownload.disabled = downloadingDistribution || distributionFile.disabled || !distributionDocument || !hasText;
+  sendToReview.disabled = distributionFile.disabled || reviewing || !distributionChecked || !hasText
+    || !matchesProcessedSource(distributionForm);
   byId('copy-distribution').disabled = distributionFile.disabled || !hasText;
   updateTextAction(distributionForm, distributionSubmit, distributionFile.disabled,
     hasText, 'Проверить и оформить текст', downloadingDistribution);
   distributionForm.querySelector('[data-use-track]').disabled = distributionFile.disabled || !currentStudioText();
+  const track = currentStudioText();
+  const source = distributionDocument?.exportMetadata;
+  const linked = Boolean(track && source?.trackId === track.trackId);
+  const outgoing = sourceExportMetadata(distributionForm);
+  const sameMetadata = linked && ['title', 'artist', 'number'].every(field => (track[field] || '') === outgoing[field]);
+  sendToSync.hidden = !linked;
+  sendToSync.disabled = !linked || busy || distributionFile.disabled || !distributionChecked || !hasText
+    || !matchesProcessedSource(distributionForm) || (track.text === distributionResult.value && sameMetadata);
+  showStatus('distribution-lineage-status', linked && typeof source.syncSourceText === 'string'
+    && track.text !== source.syncSourceText && track.text !== distributionResult.value
+    ? 'После передачи в Apple Music текст в синхронизации изменился.' : '');
 }
 
 distributionForm.elements.text.addEventListener('input', () => {
@@ -864,6 +942,87 @@ distributionFile.addEventListener('change', () => {
   if (distributionFile.files.length && !distributionSubmit.disabled) distributionForm.requestSubmit(distributionSubmit);
 });
 updateDistributionInput();
+
+async function sendAppleToReview() {
+  if (sendToReview.disabled || reviewing) return;
+  const text = distributionResult.value;
+  const previous = currentTextSource(reviewForm);
+  const { trackId, artist, title, number } = sourceExportMetadata(distributionForm);
+  if (previous && !matchesProcessedSource(reviewForm, previous)
+      && (previous !== text.trim() || textTracks.get(reviewForm)?.trackId !== trackId)
+      && !confirm('Заменить текст, ожидающий проверки Explicit?')) return;
+  let sourceRevision;
+  try {
+    sourceRevision = await linkedDocumentRevision(text, {
+      trackId, artist, title, number, stage: 'apple', sourceRevision: distributionDocument.exportMetadata.sourceRevision,
+    });
+  } catch (error) {
+    const target = studio.dataset.tool === 'review' ? 'review-status' : 'distribution-status';
+    showStatus(target, error.message, true);
+    return;
+  }
+  if (sendToReview.disabled || reviewing || distributionResult.value !== text
+      || sourceExportMetadata(distributionForm).trackId !== trackId || currentTextSource(reviewForm) !== previous) return;
+  reviewFromAppleMusic = true;
+  reviewFile.value = '';
+  reviewForm.elements.text.value = text;
+  setExportMetadata(reviewForm, { trackId, artist, title, number, sourceRevision });
+  replaceHistoryBaseline(reviewForm.elements.text);
+  openStudioTool(byId('studio-review-tab'));
+  selectTextPane(byId('studio-review'), 'source');
+  reviewSubmit.focus({ preventScroll: true });
+}
+
+sendToReview.addEventListener('click', sendAppleToReview);
+byId('refresh-review-source').addEventListener('click', sendAppleToReview);
+
+byId('sync-send-to-apple').addEventListener('click', async () => {
+  try {
+    if (!(await useCurrentStudioText(distributionForm))) return;
+    openStudioTool(byId('studio-distribution-tab'));
+    selectTextPane(byId('studio-distribution'), 'source');
+    distributionForm.elements.text.focus();
+  } catch (error) {
+    showStatus('result-status', error.message, true);
+  }
+});
+
+sendToSync.addEventListener('click', async () => {
+  if (sendToSync.disabled) return;
+  const text = distributionResult.value;
+  const metadata = sourceExportMetadata(distributionForm);
+  const track = currentStudioText();
+  const source = distributionDocument.exportMetadata;
+  if (typeof source.syncSourceText === 'string' && source.syncSourceText !== track.text
+      && !confirm('Текст в синхронизации изменился после передачи в Apple Music. Применить вычитанную версию?')) return;
+  try {
+    const sourceRevision = await linkedDocumentRevision(text, { ...metadata, stage: 'apple', sourceRevision: source.sourceRevision });
+    if (sendToSync.disabled || distributionResult.value !== text || currentStudioText()?.trackId !== track.trackId) return;
+    if (applyLinkedSyncText({ ...metadata, text, sourceRevision })) {
+      openStudioTool(syncToolTab);
+    } else {
+      showStatus('distribution-status', 'В редакторе синхронизации есть неприменённые правки. Сохрани их или закрой редактор.', true);
+    }
+  } catch (error) {
+    showStatus('distribution-status', error.message, true);
+  }
+});
+
+byId('review-open-apple').addEventListener('click', () => {
+  const source = currentTextSource(reviewForm);
+  if (!reviewFromAppleMusic && source && !distributionFile.disabled) {
+    const current = currentTextSource(distributionForm);
+    if (!current || current === source || confirm('Заменить исходник Apple Music прежним текстом из Explicit?')) {
+      distributionFile.files = reviewFile.files;
+      distributionForm.elements.text.value = reviewForm.elements.text.value;
+      setExportMetadata(distributionForm, sourceExportMetadata(reviewForm));
+      restoreTextAttachment(distributionFile);
+      replaceHistoryBaseline(distributionForm.elements.text);
+    }
+  }
+  openStudioTool(byId('studio-distribution-tab'));
+  selectTextPane(byId('studio-distribution'), 'source');
+});
 
 const distributionCheck = byId('distribution-check');
 
@@ -972,7 +1131,6 @@ distributionForm.addEventListener('submit', async (event) => {
   const previousText = distributionResult.value;
   const source = distributionFile.files[0] || distributionForm.elements.text.value.trim();
   if (!confirmSourceProcessing(distributionForm, source, distributionDocument && previousText !== distributionDocument.text)) return;
-  const exportMetadata = sourceExportMetadata(distributionForm);
   const data = new FormData(distributionForm);
   if (!distributionFile.files.length) data.delete('file');
   const controller = beginOperation(distributionSubmit, 'Оформляю текст…');
@@ -982,6 +1140,7 @@ distributionForm.addEventListener('submit', async (event) => {
   let formatted = false;
   showStatus('distribution-status', '');
   try {
+    const exportMetadata = await processingMetadata(distributionForm, source, signal);
     const result = await requestLyricsTool('distribution', data, signal);
     signal.throwIfAborted();
     if (distributionResult.value !== previousText) {
@@ -989,13 +1148,14 @@ distributionForm.addEventListener('submit', async (event) => {
       return;
     }
     formatted = true;
+    distributionChecked = false;
     distributionDraftSuggestions = [];
     distributionCheck.hidden = true;
     distributionResult.oninput = null;
     distributionResult.value = result.text;
     replaceHistoryBaseline(distributionResult);
     distributionDocument = { ...result.document, text: result.text, exportMetadata };
-    processedSources.set(distributionForm, source);
+    rememberProcessedSource(distributionForm, source, exportMetadata);
     recheckedResults.delete(distributionForm);
     byId('distribution-text-result-panel').hidden = distributionResult.hidden = distributionActions.hidden = false;
     if (!result.text.trim()) return;
@@ -1004,6 +1164,7 @@ distributionForm.addEventListener('submit', async (event) => {
     proofreading.set('text', result.text);
     const { suggestions, model_checked } = await requestLyricsTool('distribution/proofread', proofreading, signal);
     signal.throwIfAborted();
+    distributionChecked = true;
     if (distributionResult.value !== result.text) {
       showStatus('distribution-status', 'Текст изменился во время проверки. Запусти перепроверку ещё раз.');
       return;
@@ -1020,7 +1181,7 @@ distributionForm.addEventListener('submit', async (event) => {
     distributionFile.disabled = false;
     updateDistributionInput();
     finishTextOperation(distributionForm, controller);
-    if (formatted && currentTextSource(distributionForm) === source) revealTextToolResult('distribution');
+    if (formatted && matchesProcessedSource(distributionForm)) revealTextToolResult('distribution');
   }
 });
 
@@ -1039,6 +1200,7 @@ async function recheckDistribution() {
   try {
     const { suggestions, model_checked } = await requestLyricsTool('distribution/proofread', data, controller.signal);
     controller.signal.throwIfAborted();
+    distributionChecked = true;
     if (distributionResult.value !== text) {
       showStatus('distribution-status', 'Текст изменился во время проверки. Запусти перепроверку ещё раз.');
       return;
@@ -1066,20 +1228,11 @@ async function downloadDistribution() {
   const source = distributionDocument;
   updateDistributionInput();
   try {
-    let docx = source.data;
-    if (distributionResult.value !== source.text) {
-      const form = new FormData();
-      form.set('text', distributionResult.value);
-      docx = (await requestLyricsTool('distribution/document', form)).data;
+    const metadata = matchesProcessedSource(distributionForm)
+      ? { ...sourceExportMetadata(distributionForm), sourceRevision: source.exportMetadata.sourceRevision } : source.exportMetadata;
+    if (await exportLyricDocx({ text: distributionResult.value }, { ...metadata, stage: 'apple' }, 'текст Apple Music')) {
+      showStatus('distribution-status', 'DOCX сохранён.');
     }
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(makeLyricDocx(docx));
-    link.href = url;
-    const metadata = currentTextSource(distributionForm) === processedSources.get(distributionForm)
-      ? sourceExportMetadata(distributionForm) : source.exportMetadata;
-    link.download = trackDownloadName(metadata, 'текст для релиза', 'docx');
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
   } catch (error) {
     showStatus('distribution-status', error.message, true);
   } finally {
@@ -1098,18 +1251,11 @@ async function downloadGenius() {
   downloadingGenius = true;
   updateGeniusInput();
   try {
-    const form = new FormData();
-    form.set('text', geniusResult.value);
-    const { data } = await requestLyricsTool('document', form);
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(makeLyricDocx(data));
-    link.href = url;
-    const source = processedSources.get(geniusForm);
-    const metadata = currentTextSource(geniusForm) === source ? sourceExportMetadata(geniusForm)
-      : geniusExportMetadata ?? (source instanceof File ? fileExportMetadata(source) : {});
-    link.download = trackDownloadName(metadata, 'текст для Genius', 'docx');
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    const metadata = matchesProcessedSource(geniusForm)
+      ? { ...sourceExportMetadata(geniusForm), sourceRevision: geniusExportMetadata.sourceRevision } : geniusExportMetadata;
+    if (await exportLyricDocx({ text: geniusResult.value }, { ...metadata, stage: 'genius' }, 'текст для Genius')) {
+      showStatus('genius-status', 'DOCX сохранён.');
+    }
   } catch (error) {
     showStatus('genius-status', error.message, true);
   } finally {
@@ -1150,11 +1296,7 @@ async function runGenius(resultText) {
   const previousText = geniusResult.value;
   const source = geniusFile.files[0] || geniusForm.elements.text.value.trim();
   if (resultText === undefined && !confirmSourceProcessing(geniusForm, source, previousText !== lastGeneratedGeniusText)) return;
-  const currentMetadata = sourceExportMetadata(geniusForm);
-  const usesOldResult = resultText !== undefined && source !== processedSources.get(geniusForm);
-  const exportMetadata = usesOldResult && geniusExportMetadata ? geniusExportMetadata : currentMetadata;
   const data = new FormData(geniusForm);
-  data.set('artists', exportMetadata.artist || '');
   if (resultText !== undefined) data.set('text', resultText);
   if (resultText !== undefined || !geniusFile.files.length) data.delete('file');
   const submit = resultText === undefined ? geniusSubmit : geniusRecheck;
@@ -1165,6 +1307,9 @@ async function runGenius(resultText) {
   copyGenius.disabled = true;
   showStatus('genius-status', '');
   try {
+    const exportMetadata = resultText === undefined
+      ? await processingMetadata(geniusForm, source, signal) : geniusExportMetadata;
+    data.set('artists', exportMetadata.artist || '');
     const result = await requestLyricsTool('genius', data, signal);
     signal.throwIfAborted();
     if (result.formatVersion !== 5) {
@@ -1178,11 +1323,11 @@ async function runGenius(resultText) {
     replaceHistoryBaseline(geniusResult);
     if (resultText === undefined) {
       geniusExportMetadata = exportMetadata;
-      processedSources.set(geniusForm, source);
+      rememberProcessedSource(geniusForm, source, exportMetadata);
       recheckedResults.delete(geniusForm);
     } else recheckedResults.add(geniusForm);
     byId('genius-text-result-panel').hidden = geniusResult.hidden = geniusActions.hidden = false;
-    const revealResult = resultText !== undefined || currentTextSource(geniusForm) === source;
+    const revealResult = resultText !== undefined || matchesProcessedSource(geniusForm);
     if (revealResult) revealTextToolResult('genius');
     const operation = activeOperations.get(controller);
     if (revealResult && studio.dataset.tool === 'genius' && byId('genius-text-result-panel').open
@@ -1231,16 +1376,19 @@ copyGenius.addEventListener('click', () => copyLyricText(geniusResult, 'genius-s
 function captureTextWorkspace(form) {
   const attachment = studioDraft.captureFile(form.querySelector('input[type="file"]').files[0]);
   const source = processedSources.get(form);
-  const processedCurrent = processedSources.has(form) && source === currentTextSource(form);
+  const processedCurrent = matchesProcessedSource(form);
   const processed = !processedCurrent && source instanceof File ? studioDraft.captureFile(source) : source;
   const state = {
+    ...sourceExportMetadata(form),
     text: form.elements.text.value,
     artist: form.elements.artist?.value,
     title: form.elements.name?.value,
     number: form.elements.number?.value,
     processedCurrent,
+    processedTrackId: processedTrackIds.get(form),
     rechecked: recheckedResults.has(form),
   };
+  if (form === reviewForm) state.fromAppleMusic = reviewFromAppleMusic;
   return studioDraft.attachFiles(state, { file: attachment, processed: processedCurrent ? undefined : processed });
 }
 
@@ -1248,14 +1396,16 @@ function restoreTextWorkspace(form, state) {
   const file = form.querySelector('input[type="file"]');
   studioDraft.restoreFile(file, state.file);
   restoreTextAttachment(file);
+  if (form === reviewForm) reviewFromAppleMusic = state.fromAppleMusic === true;
   form.elements.text.value = state.text;
-  updateSourceSummary(file.closest('.text-source-field'));
+  const field = file.closest('.text-source-field');
+  if (field) updateSourceSummary(field);
   setExportMetadata(form, state);
   if (state.processedCurrent) {
-    processedSources.set(form, currentTextSource(form));
+    rememberProcessedSource(form, currentTextSource(form), sourceExportMetadata(form));
   } else if (state.processed !== undefined) {
     const source = typeof state.processed === 'string' ? state.processed : studioDraft.restoreFileValue(state.processed);
-    processedSources.set(form, source);
+    rememberProcessedSource(form, source, { trackId: state.processedTrackId || crypto.randomUUID() });
   }
   if (state.rechecked) recheckedResults.add(form);
 }
@@ -1288,9 +1438,12 @@ registerTextDraft('distribution', distributionForm, () => ({
   document: distributionDocument,
   text: distributionResult.value,
   suggestions: distributionDraftSuggestions,
+  checked: distributionChecked,
 }), state => {
   if (state?.document) {
     distributionDocument = state.document;
+    distributionDocument.exportMetadata = legacyExportMetadata(distributionForm, distributionDocument.exportMetadata);
+    distributionChecked = state.checked ?? true;
     distributionResult.value = state.text;
     byId('distribution-text-result-panel').hidden = distributionResult.hidden = distributionActions.hidden = false;
     showProofreading(state.suggestions || []);
@@ -1307,7 +1460,7 @@ registerTextDraft('genius', geniusForm, () => ({
 }), state => {
   if (state?.generated !== undefined) {
     lastGeneratedGeniusText = state.generated;
-    geniusExportMetadata = state.exportMetadata;
+    geniusExportMetadata = legacyExportMetadata(geniusForm, state.exportMetadata);
     geniusResult.value = state.text;
     byId('genius-text-result-panel').hidden = geniusResult.hidden = geniusActions.hidden = false;
     byId('genius-quality-panel').hidden = !state.quality;

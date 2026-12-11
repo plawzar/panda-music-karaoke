@@ -1,17 +1,18 @@
 """Regression tests for the boundaries of the lyric review marks."""
 
-from pathlib import Path
+from base64 import b64decode
+from io import BytesIO
 import unittest
+from zipfile import ZipFile
 
 from drug_review import _merge_marks, screen_lyrics
-from lyrics_parser import UniversalLyricsParser
-from lyrics_tools import review_result
+from lyrics_tools import read_standard_memo, review_result
 
 
 class DrugReviewTests(unittest.TestCase):
     def test_bundled_memo_rules_distinguish_direct_neighbouring_and_literal_context(self):
-        path = Path(__file__).with_name("static") / "panda-music-memo.docx"
-        memo = UniversalLyricsParser.read_docx_text(path.read_bytes())
+        memo = read_standard_memo()
+        self.assertIn("В Clean остаётся «курю»", memo)
         cases = [
             (["Меня мажет в мaлли"], 0, "мaлли", "red"),
             (["Трамал имба"], 0, "Трамал", "red"),
@@ -51,6 +52,8 @@ class DrugReviewTests(unittest.TestCase):
         self.assertIn(("диски", "yellow"), original["lines"][0])
         self.assertEqual("".join(text for text, _ in clean["lines"][0]), rows[0])
         self.assertEqual(result["suggestions"][0]["line"], 1)
+        with ZipFile(BytesIO(b64decode(clean["data"]))) as docx:
+            self.assertNotIn(b"<w:shd", docx.read("word/document.xml"))
 
     def test_percocet_aliases_use_word_boundaries_and_context(self):
         cases = {
@@ -60,6 +63,10 @@ class DrugReviewTests(unittest.TestCase):
             "Врач назначил перкоцет": [("перкоцет", "red")],
             "Открыл перк персонажа в игре": [],
             "Перкаль и перкуссия": [],
+            "Перк": [("Перк", "yellow")],
+            "Глотаю перки, открыл игровой перк": [("Глотаю", "red"), ("перки", "red")],
+            "Я закинул пepки": [("закинул", "red"), ("пepки", "red")],
+            "Popped some perkies": [("Popped", "red"), ("perkies", "red")],
         }
         for line, expected in cases.items():
             with self.subTest(line=line):
@@ -67,6 +74,36 @@ class DrugReviewTests(unittest.TestCase):
                 self.assertEqual([(line[start:end], color) for start, end, color in marks[0]], expected)
                 self.assertEqual([item["text"] for item in suggestions],
                                  [term for term, color in expected if color == "yellow"])
+
+    def test_brand_and_short_forms_use_the_bundled_memo(self):
+        memo = read_standard_memo()
+        cases = {
+            "Оксимирон и Oxxxymiron": [],
+            "Слушаю Окси": [],
+            "Слушаю «Окси»": [],
+            "Окси читает рэп": [],
+            "Фит Окси": [],
+            "Окси": [("Окси", "yellow")],
+            "Слушаю Окси и глотаю окси": [("окси", "red")],
+            "Popped an oxy": [("oxy", "red")],
+            "I popped oxy and listened to Oxy": [("oxy", "red")],
+            "Мам, я купил окси": [("окси", "red")],
+            "Оксикодон и Oxycodone": [("Оксикодон", "red"), ("Oxycodone", "red")],
+            "Oxicodonă și oxicodona": [("Oxicodonă", "red"), ("oxicodona", "red")],
+            "Лирично читаю, написал лирику": [],
+            "Лирика — моя таблетка": [("Лирика", "red"), ("таблетка", "yellow")],
+            "Я выпил Лирику": [("Лирику", "red")],
+            "Врач назначил мне Лирику": [("Лирику", "yellow")],
+            "Prescribed Lyrica": [("Lyrica", "yellow")],
+            "Лирику по рецепту": [("Лирику", "yellow")],
+            "Под лирой и пивом": [("лирой", "red")],
+            "Налоксон и Налаксон": [("Налоксон", "yellow"), ("Налаксон", "yellow")],
+            "Naloxone, naloxona, Narcan": [("Naloxone", "yellow"), ("naloxona", "yellow"), ("Narcan", "yellow")],
+        }
+        for line, expected in cases.items():
+            with self.subTest(line=line):
+                marks, _ = screen_lyrics([line], memo)
+                self.assertEqual([(line[start:end], color) for start, end, color in marks[0]], expected)
 
     def test_editorial_signals_apply_strict_policy_to_medical_and_negative_mentions(self):
         lyrics = [
@@ -170,6 +207,32 @@ class DrugReviewTests(unittest.TestCase):
             ],
         )
 
+    def test_smoke_slang_directly_linked_to_an_object_is_removed_from_clean(self):
+        rows = [
+            "Курю дерьмо",
+            "Дерьмо я снова курю",
+            "Всю ночь курю дерьмо, потом иду домой",
+            "Я не курю дерьмо",
+            "Курю дерьмо — дешёвые сигареты",
+            "Название трека «Курю дерьмо»",
+            "Курю, дерьмо случается",
+            "Дерьмо случается",
+            "Я курю говно",
+            "Из-за тебя гавно курю",
+            "Курю траву",
+            "Траву курю",
+        ]
+        result = review_result(rows, "", "Проверка")
+        original, clean = result["documents"]
+        self.assertEqual(result["suggestions"], [])
+        self.assertEqual(
+            [[text for text, color in line if color == "red"] for line in original["lines"]],
+            [["дерьмо"], ["Дерьмо"], ["дерьмо"], [], [], [], [], [], ["говно"], ["гавно"], ["траву"], ["Траву"]],
+        )
+        self.assertEqual(["".join(text for text, _ in line) for line in clean["lines"]],
+                         ["Курю", "я снова курю", "Всю ночь курю, потом иду домой", *rows[3:8],
+                          "Я курю", "Из-за тебя курю", "Курю", "курю"])
+
     def test_ambiguous_context_does_not_delete_other_words(self):
         rows = [
             "Пора взять себе колёса",
@@ -189,7 +252,7 @@ class DrugReviewTests(unittest.TestCase):
             [
                 [("колёса", "yellow")], [("драг", "red")], [("кокаин", "red")], [("героина", "red")],
                 [("лин", "yellow")], [("кокаин", "red"), ("торкнуло", "yellow")],
-                [("Купил", "red"), ("кокаин", "red")], [("Курю", "red"), ("траву", "red")],
+                [("Купил", "red"), ("кокаин", "red")], [("траву", "red")],
                 [("Пью", "red"), ("лин", "red")], [("фен", "yellow"), ("кокаин", "red")],
             ],
         )

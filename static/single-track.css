@@ -329,7 +329,7 @@ button.primary:disabled { color: var(--muted); background: var(--quiet); border-
 @media (max-width: 991px) { :root { --subtitle-size: 15px; } }
 @media (max-width: 767px) { :root { --subtitle-size: 14px; } }
 @media (max-width: 479px) { :root { --subtitle-size: 13px; } }
-#studio:not([data-tool="sync"]) .editor-tools > :not(#theme-toggle, #review-sound-toggle, #undo, #redo, #text-help) { visibility: hidden; }
+#studio:not([data-tool="sync"]) .editor-tools > :not(#theme-toggle, #review-sound-toggle, #undo, #redo, #text-help) { display: none; }
 .operation {
   --operation-height: max(var(--sidebar-control, var(--control-height)), 4rem);
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; align-self: start;
@@ -500,6 +500,7 @@ details[open] > .icon-summary::after { content: "−" / ""; }
   gap: .5rem; padding-block-start: .65rem; border-top: 1px solid var(--border);
 }
 .editor-downloads :is(.export-heading, .export-hint) { grid-column: 1 / -1; margin: 0; }
+#export-docx { grid-column: 1 / -1; }
 .export-hint.export-blocked {
   color: var(--timing-error-ink); background: var(--timing-error-surface);
   border-inline-start: 3px solid currentColor; border-radius: 6px;
@@ -654,7 +655,7 @@ dialog p { margin: .6rem 0 0; color: var(--muted); }
   body { padding-block: 12px; }
   .result-bar { align-items: start; gap: 4px; padding-block: 8px; }
   .studio-tabs { width: 100%; }
-  .studio-tabs:not(.text-mode-tabs) button { flex: 1 1 calc(50% - 12px); }
+  .studio-tabs:not(.text-mode-tabs) button { flex: 1 0 auto; }
   .editor-sidebar :is(input[type="text"], select, textarea) { font-size: 16px; }
   #studio.panel { --studio-columns: minmax(0, 1fr); }
   .text-tool { grid-template-rows: repeat(5, max-content); align-content: start; overflow-y: auto; }

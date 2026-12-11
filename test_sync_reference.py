@@ -10,7 +10,7 @@ import wave
 
 import numpy as np
 
-from app import _align_track_result, _extract_audio_metadata, _precise_alignment
+from app import _align_track_result, _extract_audio_metadata, _precise_alignment, _streaming_timing_error
 from lyrics_parser import UniversalLyricsParser
 from lyrics_tools import distribution_proofread, lyric_typography
 from syllable_aligner import SyllableAligner, _crop_generated_spans
@@ -76,6 +76,15 @@ class ReferenceEncodingTests(unittest.TestCase):
 
         with patch('mutagen.File', return_value=UntaggedAudio()):
             self.assertEqual(_extract_audio_metadata('audio.mp3')['duration'], 129.776)
+
+
+class StreamingTimingTests(unittest.TestCase):
+    def test_out_of_order_disjoint_intervals_block_streaming_exports(self):
+        marks = [(46.597, 47.556), (48.806, 50.860), (44.096, 46.597), (47.556, 48.806)]
+        segments = [{'start': start, 'end': end, 'text': f'Строка {index}'}
+                    for index, (start, end) in enumerate(marks, 1)]
+        self.assertIn('строки 3', _streaming_timing_error(segments))
+        self.assertIsNone(_streaming_timing_error(sorted(segments, key=lambda row: row['start'])))
 
 
 class TextRecheckTests(unittest.IsolatedAsyncioTestCase):

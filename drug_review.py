@@ -2,10 +2,13 @@
 
 from collections import Counter, defaultdict
 from functools import lru_cache
+from itertools import chain
 import json
 from pathlib import Path
 import re
 import unicodedata
+
+from drug_review_language import language_marks
 
 
 def _pattern(expression):
@@ -24,7 +27,7 @@ _EXPLICIT = _pattern(
     r"methadone|marijuana|cannabis|hashish|psilocybin|psilocin|"
     r"fentanyl|ketamine|morphine|opioids?|mdma|lsd|thc|"
     r"опиум\w*|опи[йяюе]\w*|дезоморфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|диацетилморфин(?:ами|ам|ах|ов|ом|а|у|е|ы)?|"
-    r"гидрокодон\w*|гидроморфон\w*|оксикодон\w*|оксиморфон\w*|"
+    r"гидрокодон\w*|гидроморфон\w*|оксикодон\w*|оксиморфон\w*|oxicodon(?:a\u0306|[aă]|ei)|"
     r"бупренорфин\w*|кодеин\w*|трамадол\w*|альфентанил\w*|суфентанил\w*|ремифентанил\w*|"
     r"карфентанил\w*|дигидрокодеин\w*|гидроморфинол\w*|ацетилфентанил\w*|"
     r"левометадон\w*|леворфанол\w*|буторфанол\w*|пентазоцин\w*|петидин\w*|"
@@ -67,22 +70,25 @@ _CANNABIS = _pattern(
 _PARTY = _pattern(r"молли|molly|xtc|[еэ]шк[а-яё]+|драг[аиуом]*|drugs?|"
     r"диско[-‑ ]?бисквит\w*|disco biscuits?|хтс|"
     r"ксанакс\w*|xanax|xans|занни|zanbars|zannies|"
-    r"оксиконтин\w*|oxycontin|oxys|addy|adderall|риталин\w*|ritalin|"
+    r"оксиконтин\w*|oxycontin|addy|adderall|риталин\w*|ritalin|"
     r"рогипнол\w*|rohypnol|субутекс\w*|subutex|сабоксон\w*|suboxone")
-_PERK_SHORT = _pattern(r"п[её]рк(?:ами|ам|ах|ов|ом|а|у|е|и|с)?|percs?")
+_PERK_SHORT = _pattern(r"п[её]рк(?:ами|ам|ах|ов|ом|а|у|е|и|с)?|percs?|perkies")
 _PERCOCET = _pattern(r"перко[цс]ет(?:ами|ам|ах|ов|ом|а|у|е|ы)?|percocets?")
 _DISTINCT_SLANG = _pattern(
     r"ксанакс\w*|xanax|xans|занни|zanbars|zannies|оксиконтин\w*|oxycontin|"
+    r"роксикодон\w*|roxicodone|эндосет\w*|endocet|оксейдо|oxaydo|викодин\w*|vicodin|"
     r"adderall|риталин\w*|ritalin|рогипнол\w*|rohypnol|субутекс\w*|subutex|"
-    r"сабоксон\w*|suboxone|lyrica|диско[-‑ ]?бисквит\w*|disco biscuits?|"
+    r"сабоксон\w*|suboxone|диско[-‑ ]?бисквит\w*|disco biscuits?|"
     r"первитин\w*|pervitin|мепфедрон\w*|мефед(?:ами|ам|ах|ов|ом|а|у|е|ы)?|герыч\w*|ганж\w*|гандж\w*|"
     r"ganja|spliffs?|сплифф?\w*|purple drank|sizzurp|codeine syrup|"
     r"shabu|yaba|honey oil|hash oil"
 )
 _PERK_GAME = _pattern(
     r"в игре|игров\w*|видеоигр\w*|персонаж\w*|дерево навыков|прокач\w*|"
-    r"fallout|dead by daylight|call of duty|skill tree|unlock\w*|gameplay"
+    r"открыл перк(?:и)?|бонус\w*|льгот\w*|fallout|dead by daylight|call of duty|skill tree|"
+    r"unlock\w*|gameplay|employee benefits|job benefits"
 )
+_PERK_BODY = _pattern(r"из(?:-за|о)?\s+рта|на языке|под язык(?:ом)?")
 _OTHER = _pattern(r"кокс[а-яё]*|соли?|фен[а-яё]*|герыч[а-яё]*|snow|speed|meth|smack|acid|"
     r"меф|амф|гаш|ск|клад\w*|кока|дурман|порошок|порох|"
     r"кристалл\w*|пудр\w*|снег\w*|п[её]сок|беляк\w*|льдышк\w*|"
@@ -107,16 +113,18 @@ _TABLET_WORD = _pattern(r"таблет[а-яё]+|табл[аы]|пилюл[а-я
 _DEVICE = _pattern(r"планшет\w*|экран\w*|сенсор\w*|графическ\w*|ipad|android|touchscreen|stylus|digital|посудомоечн\w*|посудомой\w*|для бассейна|для растений|dishwasher|cleaning tablets")
 _WHEEL_WORD = _pattern(r"кол[её]с(?:о|а|у|ом|е|ам|ами|ах)|wheels?")
 _PARTY_CONTEXT = _pattern(r"на рейв\w*|на вписк\w*|на тус\w*|на танцпол\w*|на фестивал\w*|at a rave|at the club|on the dance floor")
-_PROCURING = _pattern(r"мучу|мути\w*|замучу|замути\w*|доста(?:л\w*|ть)|заказал\w*|купил\w*|взял\w*|scor(?:e|ed)|buy|bought|got")
+_PROCURING = _pattern(r"мучу|мути\w*|замучу|замути\w*|доста(?:л\w*|ть)|заказал\w*|купил\w*|купить|взял\w*|scor(?:e|ed)|buy|bought|got")
 _SOBER_EFFECT = _pattern(r"от музыки|от (?:бита|баса|счастья|смеха|шутки|грусти|усталости|дождя)|дожд[её]м|ливнем|грустью|волной|от эмоций|передоз\w*\s+(?:работ\w*|информаци\w*|эмоци\w*|новост\w*)|from (?:the music|the beat|laughter)")
 _USE = _pattern(r"закину\w*|закин[ье]\w*|съел\w*|ели|глота\w*|проглоти\w*|скуша\w*|пью|пь[её]м|разлил\w*|пролива\w*|сипа\w*|вкинул\w*|нюха\w*|вынюха\w*|занюха\w*|вмазал\w*|уколол\w*|употреб\w*|раскур\w*|курил\w*|курю|курим|торк\w*|упоро\w*|нюхнул\w*|затянул\w*|пыхнул\w*|popp?ed|popping|swallow\w*|snort\w*|smok\w*|shoot up|to get high")
 _EFFECT = _pattern(r"торк\w*|упоро\w*|накры(?:л\w*|ва\w*)|вставило|трипанул\w*|передоз\w*|меня отпустило")
 _TRAFFIC = _pattern(r"мучу|мутил\w*|замутил\w*|фасу\w*|расфасу\w*|сбыва\w*|сбыл\w*|варил\w*|купил\w*|закладк\w*|торгую|торговал\w*|deal\w*|sell\w*|sold")
 _GUM_DRUG = _pattern(r"(?P<term>драг(?:а|и|у|ом)?)\s+(?:под|за)\s+д[её]сн[ауы]")
 _GET_WHEELS = _pattern(r"(?:взять|брать|взял[аи]?|беру|берут|достать|достал[аи]?|мучу|мутить|купить|купил[аи]?)\s+(?:себе\s+)?(?P<term>кол[её]с(?:о|а))")
-_SMOKE_OBJECT = _pattern(
-    r"(?P<before>курю|курил[аи]?|курим|курят|курить)\s+(?:(?:это|такое|это самое)\s+)?г[оа]вно(?![-‑]\w)"
-    r"|г[оа]вно\s+(?:(?:я|мы|снова|опять|теперь)\s+){0,2}(?P<after>курю|курил[аи]?|курим|курят|курить)"
+_RUSSIAN_SMOKE_VERB = r"курю|курил[аи]?|курим|курят|курить"
+_SMOKE_EUPHEMISM = r"дерьмо|г[оа]вно"
+_SMOKED_DRUG_EUPHEMISM = _pattern(
+    rf"(?P<before>{_RUSSIAN_SMOKE_VERB})\s+(?:(?:это самое|это|такое|всякое)\s+)?(?P<object_after>{_SMOKE_EUPHEMISM})(?![-‑]\w)"
+    rf"|(?P<object_before>{_SMOKE_EUPHEMISM})(?![-‑]\w)\s+(?:(?:я|мы|снова|опять|теперь)\s+){{0,2}}(?P<after>{_RUSSIAN_SMOKE_VERB})"
 )
 _XAN_SHORT = _pattern(r"xan(?:s|ny|nies|['’][ауы])?|ксан[ауы]?|заны|зэны")
 _XAN_INGESTION = _pattern(r"(?P<action>ел[аи]?|сожрал[аи]?)\s*$")
@@ -157,8 +165,8 @@ _WORD = re.compile(r"[^\W\d_]+")
 _SPELLED_WORD = re.compile(r"(?<!\w)[^\W\d_](?:[.*·‐‑–-][^\W\d_]){4,}(?!\w)")
 _CLAUSE = re.compile(r"[^,;.!?…]+")
 _ACTION_GAP = re.compile(
-    r"\s*(?:(?:же|себе|это|этот|эту|эти|весь|всю|вчера|сегодня|снова|опять|только|"
-    r"just|some|the|this|again|yesterday|today)\s+)*", re.I,
+    r"\s*(?:(?:же|себе|мне|ему|ей|нам|это|этот|эту|эти|весь|всю|вчера|сегодня|снова|опять|только|"
+    r"a|an|me|him|her|us|just|some|the|this|again|yesterday|today)\s+)*", re.I,
 )
 _EFFECT_GAP = re.compile(r"\s*,?\s*(?:и\s+)?(?:(?:меня|его|её|ее|нас|me|him|her|us)\s+)?", re.I)
 _MEDICAL = _pattern(
@@ -334,6 +342,12 @@ def _has_linked_cue(line, hit, pattern, *, effect=False):
     return any(_linked_to_term(line, cue, *hit.span(), effect) for cue in pattern.finditer(line))
 
 
+def _memo_linked(line, span, cue):
+    return (_overlap(span, cue.span())
+            or _linked_to_term(line, cue, *span, effect=True)
+            or _linked_to_term(line, cue, *span, effect=False))
+
+
 def _memo_normalize(text):
     # Preserve character offsets so highlights refer to the original lyric.
     def normalize_token(match):
@@ -397,15 +411,13 @@ def _memo_match_context(rules, rows, index):
             span = hit.span()
             context = _context_for(line, *span)
             clause = _clause_bounds(line, *span)
-            linked_cue = any(
-                _overlap(span, cue.span())
-                or _linked_to_term(line, cue, *span, effect=True)
-                or _linked_to_term(line, cue, *span, effect=False)
-                for cue in cues.finditer(line, *clause)
+            linked_cue = any(_memo_linked(line, span, cue) for cue in cues.finditer(line, *clause))
+            excluded = exclusions and exclusions.search(context) and (
+                not linked_cue or any(_memo_linked(line, span, hit) for hit in exclusions.finditer(line, *clause))
             )
             if (any(_overlap(span, handle) for handle in handles)
                 or _MEMO_LITERAL_MENTION.search(context)
-                or (exclusions and exclusions.search(context))):
+                or excluded):
                 yield span, "skip", label
                 continue
             if linked_cue:
@@ -427,7 +439,6 @@ def screen_lyrics(rows, memo, *, cancelled=None, rule_memo=None):
         pattern for name, pattern in (
             ("лед", r"л[её]д[ауом]*"),
             ("белый", r"бел(?:ый|ого|ым)"),
-            ("лирика", r"лирик(?:а|у|ой|и)"),
         )
         if _pattern(name).search(memo_text)
     )
@@ -475,13 +486,21 @@ def screen_lyrics(rows, memo, *, cancelled=None, rule_memo=None):
                         if same_context:
                             marks.append((*hit.span(), "red"))
                         _add_suggestion(candidates, *hit.span(), reason)
-        for alias in (_PERK_SHORT, _PERCOCET):
-            for hit in alias.finditer(line):
-                context = _context_for(line, *hit.span())
-                use = _has_linked_cue(line, hit, _SWALLOW) or _has_linked_cue(line, hit, _USE)
-                if alias is _PERK_SHORT and _PERK_GAME.search(context) and not use:
-                    continue
+        normalized_line = normalized_rows[index] if memo_rules else _memo_normalize(line)
+        named_percocet = _PERCOCET.search(normalized_line)
+        marks.extend((*hit.span(), "red") for hit in _PERCOCET.finditer(normalized_line))
+        for hit in _PERK_SHORT.finditer(normalized_line):
+            context = _context_for(line, *hit.span())
+            if _PERK_GAME.search(context) or _MEMO_LITERAL_MENTION.search(context) or any(
+                _overlap(hit.span(), handle.span()) for handle in _MEMO_HANDLE.finditer(line)
+            ):
+                continue
+            if (named_percocet or _PERK_BODY.search(context)
+                or any(_has_linked_cue(line, hit, cue) for cue in (_SWALLOW, _USE, _PROCURING))
+                or _has_linked_cue(line, hit, _POTENCY, effect=True)):
                 marks.append((*hit.span(), "red"))
+            else:
+                _add_suggestion(candidates, *hit.span(), "Перк или Percs: проверь, относится ли слово к препарату")
         for pattern in ambiguous:
             for hit in pattern.finditer(line):
                 context = _context_for(line, *hit.span())
@@ -526,12 +545,14 @@ def screen_lyrics(rows, memo, *, cancelled=None, rule_memo=None):
                 if not (_VEHICLE.search(context) or _MEDICAL.search(context)):
                     _add_suggestion(candidates, *match.span("term"), "Соседнее упоминание может уточнять значение")
 
-        for match in _SMOKE_OBJECT.finditer(line):
+        for match in _SMOKED_DRUG_EUPHEMISM.finditer(line):
             context = _context_for(line, *match.span())
-            if not _TOBACCO.search(context):
-                group = "before" if match["before"] else "after"
-                marks = [mark for mark in marks if not _overlap(mark, match.span())]
-                marks.append((*match.span(group), "red"))
+            action_start = match.start("before" if match["before"] else "after")
+            if (_TOBACCO.search(context) or _MEMO_LITERAL_MENTION.search(context)
+                    or re.search(r"\bне\s+$", line[:action_start], re.I)):
+                continue
+            object_group = "object_after" if match["before"] else "object_before"
+            marks.append((*match.span(object_group), "red"))
 
         for match in _MOLLY_STATE.finditer(line):
             context = _context_for(line, *match.span())
@@ -599,8 +620,8 @@ def screen_lyrics(rows, memo, *, cancelled=None, rule_memo=None):
         for cue in (*_USE.finditer(line), *_TRAFFIC.finditer(line), *_EFFECT.finditer(line)):
             context = _context_for(line, *cue.span())
             effect = bool(_EFFECT.fullmatch(cue.group()))
-            if (_SOBER_EFFECT.search(context) or _CAUTION_CONTEXT.search(context) or _MEDICAL.search(context)
-                or (_SMOKE.fullmatch(cue.group()) and _TOBACCO.search(context))
+            if (_SMOKE.fullmatch(cue.group()) or _SOBER_EFFECT.search(context)
+                or _CAUTION_CONTEXT.search(context) or _MEDICAL.search(context)
                 or (_TRAFFIC.fullmatch(cue.group()) and _COOKING.search(context))):
                 continue
             tied = any(_linked_to_term(line, cue, start, end, effect) for start, end in anchors)
@@ -636,17 +657,17 @@ def screen_lyrics(rows, memo, *, cancelled=None, rule_memo=None):
                 else:
                     _add_suggestion(candidates, *hit.span(), f"Похоже на «{term}»")
 
-        if memo_rules:
-            for (start, end), color, reason in _memo_match_context(memo_rules, normalized_rows, index):
-                span = start, end
-                if color == "skip":
-                    # Limit the exception to the affected term. Keep unrelated marks on this line.
-                    marks = [mark for mark in marks if not _overlap(mark, span)]
-                    candidates = {key: value for key, value in candidates.items() if not _overlap(key, span)}
-                elif color == "red":
-                    marks.append((start, end, "red"))
-                else:
-                    candidates[span] = reason
+        language_matches = (((start, end), color, reason) for start, end, color, reason in language_marks(rows, index))
+        memo_matches = _memo_match_context(memo_rules, normalized_rows, index) if memo_rules else ()
+        for span, color, reason in chain(language_matches, memo_matches):
+            if color == "skip":
+                # Limit the exception to the affected term. Keep unrelated marks on this line.
+                marks = [mark for mark in marks if not _overlap(mark, span)]
+                candidates = {key: value for key, value in candidates.items() if not _overlap(key, span)}
+            elif color == "red":
+                marks.append((*span, "red"))
+            else:
+                _add_suggestion(candidates, *span, reason)
 
         # A confirmed match takes precedence over an ambiguous reading of the same text.
         red_marks = tuple(marks)

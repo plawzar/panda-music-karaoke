@@ -2,17 +2,19 @@
 
 Бесплатная локальная студия для синхронизации текста с вокалом, подготовки текстов к релизу, проверки Explicit и форматирования для Genius.
 
-**[🪟 Windows · EXE](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.13/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0-beta.13.exe)** · **[🍎 macOS · приложение](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.13/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0-beta.13.zip)** · **[📦 Общий ZIP](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.13/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.13.zip)**
+**[🪟 Windows · EXE](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0-beta.14.exe)** · **[🍎 macOS · приложение](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0-beta.14.zip)** · **[📦 Общий ZIP](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.14.zip)**
 
-## ✨ Что нового в beta.13
+## ✨ Что нового в beta.14
 
-- 🔄 Чтобы подготовить обновление, достаточно закрыть все вкладки студии. Она дождётся завершения обработки и при наличии новой версии сама остановится.
-- 🚀 При следующем запуске через EXE или приложение macOS обновление установится автоматически.
+- 🎚️ Стандартный шаг таймингов — **50 мс**. Очистите поле «Шаг», чтобы вернуть это значение. Исправлены прокрутка при воспроизведении и проверка порядка строк.
+- 📝 Текст проходит через вычитку Apple Music и Explicit. Genius доступен отдельной вкладкой внутри «Текстов».
+- 📄 DOCX сохраняет метаданные трека и редакции. В Chrome новую редакцию можно записать в прежний файл после подтверждения.
 
-[📋 Релиз beta.13](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.13) · [📚 Все версии](https://github.com/plawzar/panda-music-karaoke/releases)
+[📋 Релиз beta.14](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.14) · [📚 Все версии](https://github.com/plawzar/panda-music-karaoke/releases)
 
-## 🔄 Как перейти на beta.13
+## 🔄 Как обновиться
 
+- **С beta.13.** Закройте все вкладки студии. Она дождётся завершения обработки и при наличии новой версии остановится. Запустите EXE или приложение macOS, чтобы установить обновление.
 - **С beta.12.** Один раз нажмите «Завершить работу студии» и снова откройте EXE или приложение macOS. Начиная с beta.13, достаточно закрывать вкладки.
 - **С beta.10 или beta.11.** Остановите студию, запустите старый `.bat` на Windows или `.command` на macOS и нажмите `Y` при предложении обновиться. Затем пользуйтесь EXE или приложением macOS.
 

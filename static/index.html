@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PANDA MUSIC · Синхронизация текста</title>
   <link rel="icon" href="/static/pandamus-logo.jpg?v=2" type="image/jpeg">
-  <link rel="stylesheet" href="/static/single-track.css?v=133">
+  <link rel="stylesheet" href="/static/single-track.css?v=134">
   <script src="/static/studio-draft.js?v=4" defer></script>
-  <script src="/static/single-track.js?v=91" defer></script>
-  <script src="/static/lyrics-tools.js?v=92" defer></script>
+  <script src="/static/lyrics-export.js?v=1" defer></script>
+  <script src="/static/single-track.js?v=95" defer></script>
+  <script src="/static/lyrics-tools.js?v=98" defer></script>
 </head>
 <body>
   <svg class="studio-symbols" aria-hidden="true" width="0" height="0">
@@ -125,9 +126,9 @@
         </div>
         <div id="studio-text-navigation" role="tabpanel" aria-labelledby="studio-texts-tab" hidden>
           <div class="studio-tabs text-mode-tabs" role="tablist" aria-label="Обработка текста">
-            <button id="studio-review-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-review" tabindex="-1" data-tool="review"><span>Explicit</span></button>
-            <button id="studio-distribution-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-distribution" tabindex="-1" data-tool="distribution"><span>Для релиза</span></button>
-            <button id="studio-genius-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-genius" tabindex="-1" data-tool="genius"><span>Для Genius</span></button>
+            <button id="studio-distribution-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-distribution" tabindex="-1" data-tool="distribution"><span>1. Форматировка Apple Music</span></button>
+            <button id="studio-review-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-review" tabindex="-1" data-tool="review"><span>2. Explicit и версии для площадок</span></button>
+            <button id="studio-genius-tab" type="button" role="tab" aria-selected="false" aria-controls="studio-genius" tabindex="-1" data-tool="genius"><span>Genius</span></button>
           </div>
         </div>
         <div class="editor-tools" aria-label="Управление редактором">
@@ -171,7 +172,7 @@
               <p id="tap-hint" class="tap-hint" role="status"></p>
             </div>
             <div class="marking-fields" role="group" aria-label="Разметка">
-              <label class="numeric-control" title="Shift утраивает шаг кнопок − и +.">Шаг, мс
+              <label class="numeric-control" title="Очисти поле, чтобы вернуть 50 мс. Shift утраивает шаг кнопок − и +.">Шаг, мс
                 <span class="step-value">
                   <input id="timing-step" type="text" inputmode="numeric" value="50" autocomplete="off">
                   <output id="effective-step" for="timing-step" hidden></output>
@@ -201,7 +202,7 @@
               <textarea id="lyrics-editor" rows="12" aria-labelledby="lyrics-dialog-title" aria-describedby="lyrics-edit-hint" required></textarea>
               <p id="lyrics-edit-error" class="status error" role="status" hidden></p>
               <div class="dialog-actions">
-                <button id="download-edited-lyrics" class="button-with-icon" type="button"><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Скачать TXT</button>
+                <button id="download-edited-lyrics" class="button-with-icon" type="button"><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Сохранить DOCX</button>
                 <button id="cancel-lyrics-edit" type="button">Отмена</button>
                 <button class="primary" type="submit" title="Применить текст (Ctrl/⌘ + Enter)">Применить текст</button>
               </div>
@@ -304,7 +305,9 @@
                 <p id="sync-export-hint" class="form-hint export-hint" role="status" hidden></p>
                 <button id="export-ttml" type="button" class="primary button-with-icon" aria-describedby="sync-export-hint" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Скачать TTML</button>
                 <button id="export-lrc" type="button" class="primary button-with-icon" aria-describedby="sync-export-hint" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Скачать LRC</button>
+                <button id="export-docx" type="button" class="button-with-icon" aria-describedby="sync-export-hint" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Текст без таймингов · DOCX</button>
               </div>
+              <button id="sync-send-to-apple" class="compact-button" type="button" disabled>Передать в Apple Music</button>
             </div>
           </div>
           <footer id="studio-about" class="studio-about">
@@ -313,7 +316,6 @@
               <img class="brand-logo" src="/static/pandamus-logo.jpg?v=2" width="36" height="36" alt="">
               <div><strong>PANDA MUSIC</strong><span>Караоке-студия</span></div>
             </div>
-            <button id="native-stop" class="compact-button" type="button" hidden>Завершить работу студии</button>
             <nav aria-label="О студии">
               <a href="https://panda-mus.com/" target="_blank" rel="noopener">panda-mus.com</a>
               <a href="/usage-policy" target="_blank" rel="noopener">Условия и авторство</a>
@@ -324,28 +326,21 @@
       <section id="studio-review" class="text-tool" data-pane="source" role="tabpanel" aria-labelledby="studio-review-tab" hidden>
         <aside class="editor-sidebar text-tool-sidebar" aria-labelledby="studio-review-tab">
           <div class="text-pane-tabs sidebar-tabs" role="tablist" aria-label="Рабочая область">
-            <button type="button" role="tab" id="review-source-tab" aria-selected="true" aria-controls="review-import" data-text-pane="source"><span>Импорт</span></button>
+            <button type="button" role="tab" id="review-source-tab" aria-selected="true" aria-controls="review-import" data-text-pane="source"><span>Исходник</span></button>
             <button type="button" role="tab" id="review-result-tab" aria-selected="false" aria-controls="review-result-controls review-output" data-text-pane="result" tabindex="-1" disabled><span>Результат и экспорт</span></button>
           </div>
           <div id="review-import" class="sidebar-content text-tool-import" role="tabpanel" aria-labelledby="review-source-tab">
             <form id="review-form" class="sidebar-form">
-              <details id="review-source-panel" class="source-disclosure" data-draft-details open>
-                <summary id="review-source-label" class="icon-summary"><span>Текст песни <span class="required-mark" aria-hidden="true">*</span></span><span class="source-summary-value" data-source-summary hidden></span></summary>
-                <div class="text-source-field">
-                  <textarea id="review-text" aria-labelledby="review-source-label" name="text" rows="3" placeholder="Вставь текст песни" aria-describedby="review-drop-hint"></textarea>
-                  <div class="text-source-controls">
-                    <label class="attach-text"><input id="review-file" class="file-input" type="file" accept=".docx,.txt" aria-label="Прикрепить файл для проверки" aria-describedby="review-drop-hint"><svg class="studio-icon" aria-hidden="true"><use href="#icon-paperclip"/></svg><span>Прикрепить</span></label>
-                    <span id="review-drop-hint" class="drop-hint-label">DOCX / TXT</span>
-                    <div class="attachment-details">
-                      <span data-source-filename></span>
-                      <button type="button" data-source-clear aria-label="Убрать прикреплённый файл" hidden>Убрать</button>
-                    </div>
-                    <button type="button" data-use-track hidden>Взять текст из трека</button>
-                  </div>
+              <details id="review-source-panel" class="source-disclosure" data-draft-details open hidden>
+                <summary id="review-source-label" class="icon-summary">Текст после вычитки Apple Music</summary>
+                <div class="disclosure-body">
+                  <textarea id="review-text" aria-labelledby="review-source-label" name="text" rows="5" readonly></textarea>
                 </div>
               </details>
-              <p id="review-import-hint" class="form-hint import-hint" role="status">Вставь текст или прикрепи DOCX/TXT.</p>
-              <div class="actions"><button class="primary" type="submit" aria-describedby="review-import-hint" disabled>Проверить текст</button></div>
+              <input id="review-file" type="file" hidden>
+              <p id="review-import-hint" class="form-hint import-hint" role="status">Передай вычитанный текст из Apple Music.</p>
+              <div class="actions"><button class="primary" type="submit" aria-describedby="review-import-hint" disabled>Проверить и создать версии</button></div>
+              <button id="review-open-apple" type="button">К форматировке Apple Music</button>
               <details id="review-metadata" data-draft-details open>
                 <summary class="icon-summary"><span class="summary-label">Данные трека <small class="optional-field">необязательно</small></span></summary>
                 <div class="export-fields">
@@ -359,20 +354,21 @@
           </div>
           <div id="review-result-controls" class="text-tool-result-controls" role="tabpanel" aria-labelledby="review-result-tab">
             <div id="review-version-picker" hidden></div>
+            <p id="review-lineage-status" class="form-hint" role="status" hidden></p>
+            <button id="refresh-review-source" class="compact-button" type="button" hidden>Взять обновлённый текст Apple Music</button>
             <button id="review-recheck" class="compact-button" type="button" hidden>Перепроверить результат</button>
             <div class="editor-downloads text-tool-downloads" role="group" aria-labelledby="review-export-heading" hidden>
               <h3 id="review-export-heading" class="export-heading">Скачивание</h3>
               <p id="review-export-hint" class="form-hint export-hint" role="status" data-ready="Оригинал сохраняет пометки. В Clean удалены красные фрагменты.">Добавь текст, чтобы начать.</p>
-              <button id="download-review" aria-describedby="review-export-hint" class="primary button-with-icon" type="button" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg><span>Скачать DOCX</span></button>
+              <button id="download-review" aria-describedby="review-export-hint" class="primary button-with-icon" type="button" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg><span>Сохранить DOCX</span></button>
             </div>
           </div>
         </aside>
         <div id="review-output" class="text-tool-output">
           <div class="drop-guide text-tool-empty">
             <span class="drop-icon" aria-hidden="true"><svg class="studio-icon" aria-hidden="true"><use href="#icon-upload"/></svg></span>
-            <h2>Проверь текст на упоминания наркотиков и Explicit</h2>
-            <p>Перетащи DOCX или TXT.</p>
-            <button type="button" class="drop-action" data-focus-source>Вставить текст</button>
+            <h2>Подготовь версии для РФ и зарубежных площадок</h2>
+            <p>Проверка отметит Explicit и упоминания наркотиков в вычитанном тексте.</p>
           </div>
           <div class="text-tool-result">
             <header class="text-output-header">
@@ -381,6 +377,7 @@
               </div>
               <div class="tool-result-notes">
                 <p id="review-status" class="status" role="status" hidden></p>
+                <p id="review-policy-status" class="status" role="status" hidden></p>
                 <details id="review-notes" class="tool-sidebar-section disclosure-notes" data-draft-details open hidden>
                   <summary id="review-notes-title" class="icon-summary">Что нашла проверка</summary>
                   <div id="review-notes-content" class="tool-sidebar-notes"></div>
@@ -433,30 +430,33 @@
           </div>
           <div id="distribution-result-controls" class="text-tool-result-controls" role="tabpanel" aria-labelledby="distribution-result-tab">
             <div id="distribution-actions" class="text-tool-buttons" hidden>
+              <button id="send-to-review" class="primary" type="button" disabled>Передать в Explicit</button>
+              <button id="send-to-sync" class="compact-button" type="button" hidden>Обновить текст в синхронизации</button>
               <button id="copy-distribution" class="button-with-icon" type="button"><svg class="studio-icon" aria-hidden="true"><use href="#icon-copy"/></svg>Скопировать текст</button>
               <button id="distribution-recheck" class="compact-button" type="button" hidden>Перепроверить результат</button>
             </div>
             <div class="editor-downloads text-tool-downloads" role="group" aria-labelledby="distribution-export-heading" hidden>
-              <h3 id="distribution-export-heading" class="export-heading">Документ для релиза</h3>
+              <h3 id="distribution-export-heading" class="export-heading">Текст Apple Music</h3>
               <p id="distribution-export-hint" class="form-hint export-hint" role="status">Добавь текст, чтобы начать.</p>
-              <button id="download-distribution-sidebar" aria-describedby="distribution-export-hint" class="primary button-with-icon" type="button" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Скачать DOCX</button>
+              <button id="download-distribution-sidebar" aria-describedby="distribution-export-hint" class="primary button-with-icon" type="button" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Сохранить DOCX</button>
             </div>
           </div>
         </aside>
         <div id="distribution-output" class="text-tool-output">
           <div class="drop-guide text-tool-empty">
             <span class="drop-icon" aria-hidden="true"><svg class="studio-icon" aria-hidden="true"><use href="#icon-upload"/></svg></span>
-            <h2>Подготовь текст песни к релизу</h2>
+            <h2>Оформи и вычитай текст по правилам Apple Music</h2>
             <p>Перетащи DOCX или TXT.</p>
             <button type="button" class="drop-action" data-focus-source>Вставить текст</button>
           </div>
           <div class="text-tool-result">
             <header class="text-output-header">
               <div class="text-output-heading">
-                <h2 id="distribution-result-label">Текст для релиза</h2>
+                <h2 id="distribution-result-label">Текст Apple Music</h2>
               </div>
               <div class="tool-result-notes">
                 <p id="distribution-status" class="status" role="status" hidden></p>
+                <p id="distribution-lineage-status" class="form-hint" role="status" hidden></p>
                 <section id="distribution-check" class="tool-sidebar-section" hidden>
                   <details id="distribution-suggestions" data-draft-details open>
                     <summary class="icon-summary"><span id="distribution-suggestions-label">Предложенные правки</span></summary>
@@ -519,7 +519,7 @@
             <div class="editor-downloads text-tool-downloads" role="group" aria-labelledby="genius-export-heading" hidden>
               <h3 id="genius-export-heading" class="export-heading">Документ для Genius</h3>
               <p id="genius-export-hint" class="form-hint export-hint" role="status">Добавь текст, чтобы начать.</p>
-              <button id="download-genius" aria-describedby="genius-export-hint" class="primary button-with-icon" type="button" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Скачать DOCX</button>
+              <button id="download-genius" aria-describedby="genius-export-hint" class="primary button-with-icon" type="button" disabled><svg class="studio-icon" aria-hidden="true"><use href="#icon-download"/></svg>Сохранить DOCX</button>
             </div>
           </div>
         </aside>
@@ -554,7 +554,7 @@
     <template id="help-review" data-title="Памятка и правила">
       <div class="genius-guide">
                 <div class="text-source text-links disclosure-body">
-                  <a href="/static/panda-music-memo.docx?v=4" download="Памятка_по_пропаганде_наркотиков_1.docx">Памятка PANDA MUSIC (DOCX)</a>
+                  <a href="/static/panda-music-memo.docx?v=7" download="Памятка_по_пропаганде_наркотиков_1.docx">Памятка PANDA MUSIC (DOCX)</a>
                   <a href="https://yandex.ru/support/music/ru/content-requirements/rules" target="_blank" rel="noopener">Правила Яндекс Музыки</a>
                   <a href="https://www.consultant.ru/document/cons_doc_LAW_17437/d353bc15caf75826a7ce6220de5479ef92d2b909/" target="_blank" rel="noopener">Статья 46 закона № 3-ФЗ</a>
                 </div>
