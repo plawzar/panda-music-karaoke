@@ -53,7 +53,7 @@ def build_launchers(core, destination):
                 "CFBundleExecutable": binary.name,
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": version.lstrip("v").split("-", 1)[0],
-                "CFBundleVersion": version.split("beta.", 1)[-1],
+                "CFBundleVersion": version.lstrip("v").split("beta.", 1)[-1],
                 "LSMinimumSystemVersion": "13.3",
                 "LSUIElement": True,
             }, stream)

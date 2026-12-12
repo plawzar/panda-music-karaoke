@@ -4,25 +4,35 @@ import asyncio
 import logging
 import os
 import threading
-from pathlib import Path
+from contextlib import suppress
 
 import uvicorn
-
-from fastapi import Request, Response
+from fastapi import WebSocket, WebSocketDisconnect
 
 from app import app
-from update_release import check_release
+from lyrics_tools import stop_editor_model
+
+STARTUP_GRACE = 90
+TAB_CLOSE_GRACE = 4
 
 
-class DesktopUpdates:
+class DesktopSession:
     def __init__(self, shutdown, origin):
         self.shutdown = shutdown
         self.origin = origin
+        self.browser_origins = {origin, origin.replace("127.0.0.1", "localhost")}
         self.tabs = set()
         self.requests = 0
-        self.check_task = None
+        self.idle_task = None
+        self.stopping = False
 
     async def track_requests(self, scope, receive, send):
+        if scope["type"] == "lifespan":
+            try:
+                await app(scope, receive, send)
+            finally:
+                stop_editor_model()
+            return
         if scope["type"] != "http":
             await app(scope, receive, send)
             return
@@ -32,58 +42,69 @@ class DesktopUpdates:
         finally:
             self.requests -= 1
 
-    async def tab(self, tab_id: str, action: str, request: Request):
-        if request.headers.get("origin") != self.origin or request.headers.get("x-panda-studio") != "tab":
-            return Response(status_code=403)
-        if action == "open":
-            self.tabs.add(tab_id)
-            if self.check_task is not None:
-                self.check_task.cancel()
-                self.check_task = None
-        elif action == "close":
-            if tab_id in self.tabs:
-                self.tabs.remove(tab_id)
-                if not self.tabs:
-                    self.check_task = asyncio.create_task(self.check_when_idle())
-        else:
-            return Response(status_code=404)
-        return Response(status_code=204)
+    def start_idle_timer(self, grace):
+        self.idle_task = asyncio.create_task(self.stop_when_idle(grace))
 
-    async def check_when_idle(self):
-        # Allow refreshes and the draft save triggered by pagehide to finish.
-        await asyncio.sleep(3)
-        while self.requests or any(thread.name == "studio-job" for thread in threading.enumerate()):
-            await asyncio.sleep(1)
+    async def tab(self, socket: WebSocket):
+        if socket.headers.get("origin") not in self.browser_origins or self.stopping:
+            await socket.close(code=1008)
+            return
+        if self.idle_task is not None:
+            self.idle_task.cancel()
+            self.idle_task = None
+        self.tabs.add(socket)
         try:
-            version = Path(__file__).with_name("VERSION").read_text().strip()
-            update = await asyncio.to_thread(check_release, version)
-        except Exception as error:
-            logging.getLogger(__name__).info("Could not check for a studio update: %s", error)
-            return
-        if not update:
-            return
+            await socket.accept()
+            while True:
+                await socket.receive_text()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            self.tabs.remove(socket)
+            if not self.tabs and not self.stopping:
+                self.start_idle_timer(TAB_CLOSE_GRACE)
+
+    async def stop_when_idle(self, grace):
+        # A reload or another Studio window can reconnect before shutdown.
+        await asyncio.sleep(grace)
         while self.requests or any(thread.name == "studio-job" for thread in threading.enumerate()):
-            await asyncio.sleep(1)
-        if not self.tabs:
-            logging.getLogger(__name__).info("Studio %s is available and will install at the next launch.", update[1])
-            self.shutdown()
+            await asyncio.sleep(.25)
+        self.stop()
+
+    def stop(self):
+        self.stopping = True
+        self.shutdown()
 
 
-def main():
-    port = int(os.environ.get("PANDA_STUDIO_PORT", "8001"))
-    def shutdown():
-        server.should_exit = True
-
-    app.state.native_shutdown = shutdown
-    app.state.native_origin = f"http://127.0.0.1:{port}"
-    updates = DesktopUpdates(shutdown, app.state.native_origin)
-    app.add_api_route("/api/studio/tabs/{tab_id}/{action}", updates.tab, methods=["POST"], include_in_schema=False)
-    config = uvicorn.Config(updates.track_requests, host="127.0.0.1", port=port,
-                            interface="asgi3", log_level="info", access_log=False,
-                            timeout_graceful_shutdown=10)
+async def serve(port, launcher_pid):
+    session = DesktopSession(lambda: setattr(server, "should_exit", True), f"http://127.0.0.1:{port}")
+    app.state.native_shutdown = session.stop
+    app.state.native_origin = session.origin
+    app.add_api_websocket_route("/api/studio/session", session.tab)
+    config = uvicorn.Config(session.track_requests, host="127.0.0.1", port=port, interface="asgi3",
+                            ws="websockets", ws_ping_interval=15, ws_ping_timeout=30,
+                            log_level="info", access_log=False, timeout_graceful_shutdown=10)
     server = uvicorn.Server(config)
-    server.run()
+
+    async def watch_launcher():
+        while os.getppid() == launcher_pid:
+            await asyncio.sleep(1)
+        logging.getLogger(__name__).info("Studio launcher exited. Stopping its server.")
+        session.stop()
+
+    watchdog = asyncio.create_task(watch_launcher()) if launcher_pid else None
+    session.start_idle_timer(STARTUP_GRACE)
+    try:
+        await server.serve()
+    finally:
+        for task in (watchdog, session.idle_task):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+        stop_editor_model()
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(serve(int(os.environ.get("PANDA_STUDIO_PORT", "8001")),
+                      int(os.environ.get("PANDA_STUDIO_LAUNCHER_PID", "0"))))

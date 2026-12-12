@@ -8,7 +8,30 @@ permissions:
   contents: write
 
 jobs:
+  process-tests:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Test native process-tree cleanup
+        shell: bash
+        working-directory: launcher
+        run: |
+          touch studio.zip
+          go test -timeout 45s main.go platform_${{ matrix.platform }}.go process_test.go
+
   release:
+    needs: process-tests
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

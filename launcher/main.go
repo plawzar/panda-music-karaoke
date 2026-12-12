@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -10,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -128,13 +131,15 @@ func extractFile(entry *zip.File, path string) error {
 	return errors.Join(copyErr, target.Close())
 }
 
-func waitForStudio(done <-chan error) error {
+func waitForStudio(ctx context.Context, done <-chan error) error {
 	deadline := time.NewTimer(45 * time.Minute)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case err := <-done:
 			if err == nil {
 				err = errors.New("процесс закрылся до запуска студии")
@@ -150,7 +155,7 @@ func waitForStudio(done <-chan error) error {
 	}
 }
 
-func run() error {
+func run(ctx context.Context) error {
 	if ready, occupied := probe(); ready {
 		return openStudio()
 	} else if occupied {
@@ -160,7 +165,7 @@ func run() error {
 	// Reserving a local port prevents concurrent double-clicks from starting two setups.
 	lock, err := net.Listen("tcp", "127.0.0.1:18001")
 	if err != nil {
-		if err := waitForStudio(nil); err != nil {
+		if err := waitForStudio(ctx, nil); err != nil {
 			return err
 		}
 		return openStudio()
@@ -197,22 +202,31 @@ func run() error {
 		"PANDA_STUDIO_NATIVE=1", "PANDA_STUDIO_AUTO_UPDATE=1")
 	child.Stdin = strings.NewReader("y\n")
 	child.Stdout, child.Stderr = log, log
-	if err := child.Start(); err != nil {
+	cleanup, err := startStudio(child)
+	if err != nil {
 		return fmt.Errorf("%w\nЖурнал: %s", err, logPath)
 	}
+	defer cleanup()
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
-	if err := waitForStudio(done); err != nil {
+	if err := waitForStudio(ctx, done); err != nil {
 		return fmt.Errorf("%w\nЖурнал: %s", err, logPath)
 	}
 	if err := openStudio(); err != nil {
-		showError(err.Error() + "\n" + studioURL)
+		return fmt.Errorf("%w\n%s", err, studioURL)
 	}
-	return <-done
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func main() {
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		showError(err.Error())
 		os.Exit(1)
 	}

@@ -2,22 +2,22 @@
 
 Бесплатная локальная студия для синхронизации текста с вокалом, подготовки текстов к релизу, проверки Explicit и форматирования для Genius.
 
-**[🪟 Установить на Windows](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0-beta.14.exe)** · **[🍎 Установить на macOS](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0-beta.14.zip)** · **[📦 ZIP для ручного обновления](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0-beta.14/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0-beta.14.zip)**
+**[🪟 Установить на Windows](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0/PANDA-MUSIC-Karaoke-Studio-Windows-v0.1.0.exe)** · **[🍎 Установить на macOS](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0/PANDA-MUSIC-Karaoke-Studio-macOS-v0.1.0.zip)** · **[📦 ZIP для ручного обновления](https://github.com/plawzar/panda-music-karaoke/releases/download/v0.1.0/PANDA-MUSIC-Karaoke-Studio-Windows-macOS-v0.1.0.zip)**
 
-## ✨ Что нового в beta.14
+## ✨ Что нового в v0.1.0
 
-- 🎚️ Шаг таймингов — **50 мс**, с Shift — **150 мс**. Исправлены прокрутка при прослушивании и проверка порядка строк.
-- 📝 Apple Music → Explicit → версии для РФ и зарубежных площадок. Genius доступен отдельной вкладкой внутри «Текстов».
-- 📄 DOCX хранит данные трека и редакции. В Chrome можно подтвердить замену предыдущего файла.
-- 🔎 Explicit проверяет больше названий препаратов и сленга с учётом контекста.
+- 🛑 **Закрытие Studio.** Закройте последнюю вкладку или окно. Студия даст сохранению и начатой обработке закончиться, затем выключит сервер и модель. Можно перезагрузить страницу или пользоваться несколькими вкладками одновременно.
+- 💻 **Лаунчеры.** Сборки для Windows и macOS завершают дочерние процессы Studio при выходе. После закрытия освобождаются порт и память процессов.
+- 🎚️ **Синхронизация.** Шаг таймингов — **50 мс**, с Shift — **150 мс**. Есть прокрутка при прослушивании и проверка порядка строк.
+- 📝 **Тексты.** Вычитка Apple Music, проверка Explicit, версии для разных площадок, экспорт в DOCX и отдельная вкладка Genius.
 
-[📋 Релиз beta.14](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0-beta.14) · [📚 Все версии](https://github.com/plawzar/panda-music-karaoke/releases)
+[📋 Релиз v0.1.0](https://github.com/plawzar/panda-music-karaoke/releases/tag/v0.1.0) · [📚 Все версии](https://github.com/plawzar/panda-music-karaoke/releases)
 
 ## 🔄 Как обновиться
 
-- **С beta.13.** Закройте все вкладки студии. Она дождётся завершения обработки и при наличии новой версии остановится. Запустите EXE или приложение macOS, чтобы установить обновление.
-- **С beta.12.** Один раз нажмите «Завершить работу студии» и снова откройте EXE или приложение macOS. Начиная с beta.13, достаточно закрывать вкладки.
-- **С beta.10 или beta.11.** Остановите студию, запустите старый `.bat` на Windows или `.command` на macOS и нажмите `Y` при предложении обновиться. Затем пользуйтесь EXE или приложением macOS.
+**С beta.13 или beta.14** закройте все вкладки, дождитесь окончания обработки и запустите прежний лаунчер ещё раз. Он скачает и проверит обновление файлов Studio. Затем скачайте новый EXE или ZIP с приложением macOS по ссылкам выше и замените прежний лаунчер, чтобы получить завершение дочерних процессов.
+
+**С beta.12** один раз нажмите «Завершить работу студии» и снова откройте лаунчер. **С beta.10 или beta.11** запустите прежний `.bat` или `.command` и подтвердите обновление клавишей `Y`. После обновления запускайте новое приложение.
 
 Проекты, загруженные файлы, экспорт и модели остаются в текущей установке. [Подробнее об установке и обновлении](docs/RELEASE_LAUNCHERS.md)
 

@@ -104,15 +104,13 @@ def find_release(current, releases):
 
 
 def public_archive_digest(tag, page):
-    filename, url = release_archive(tag)
+    _, url = release_archive(tag)
     link = f'href="{urlsplit(url).path}"'
-    digest_label = f'aria-label="Copy to clipboard digest for {filename}"'
     for row in re.findall(r"<li\b[^>]*>(.*?)</li>", page, re.DOTALL):
         if link in row:
-            match = re.search(r"<clipboard-copy\b[^>]*" + re.escape(digest_label)
-                              + r'[^>]*\bvalue="sha256:([0-9a-f]{64})"', row)
-            if match:
-                return match[1]
+            digests = re.findall(r'<clipboard-copy\b[^>]*\bvalue="sha256:([0-9a-f]{64})"', row)
+            if len(digests) == 1:
+                return digests[0]
     return None
 
 

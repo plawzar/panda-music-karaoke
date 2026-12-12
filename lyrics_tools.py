@@ -50,8 +50,15 @@ else:
 
 @atexit.register
 def stop_editor_model():
-    if model_process is not None and model_process.poll() is None:
-        model_process.terminate()
+    global model_process, model_url
+    process, model_process, model_url = model_process, None, None
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 async def _until_disconnect(request, operation):
@@ -859,14 +866,7 @@ async def _genius_outline(data):
         try:
             return await complete(client, GENIUS_PROMPT, data, GENIUS_SCHEMA, max_tokens=1800)
         except asyncio.CancelledError:
-            process = model_process
-            stop_editor_model()
-            if process is not None:
-                try:
-                    await to_thread.run_sync(process.wait, 2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    await to_thread.run_sync(process.wait)
+            await to_thread.run_sync(stop_editor_model)
             raise
 
 

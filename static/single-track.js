@@ -2292,15 +2292,28 @@ lyricsEditor.addEventListener('input', () => studioDraft.save('sync'));
 
 fetch('/api/studio/native').then(response => response.ok ? response.json() : null).then(info => {
   if (!info?.can_stop) return;
-  const tab = crypto.randomUUID();
-  const reportTab = action => fetch('/api/studio/tabs/' + tab + '/' + action, {
-    method: 'POST',
-    headers: { 'X-Panda-Studio': 'tab' },
-    keepalive: true
-  }).catch(() => {});
-  reportTab('open');
-  window.addEventListener('pagehide', () => reportTab('close'));
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) reportTab('open');
+  let socket;
+  let retry;
+  let leaving = false;
+
+  function connect() {
+    if (leaving || socket) return;
+    socket = new WebSocket('ws://' + location.host + '/api/studio/session');
+    socket.addEventListener('close', () => {
+      socket = null;
+      if (!leaving) retry = setTimeout(connect, 1000);
+    });
+  }
+
+  window.addEventListener('pagehide', () => {
+    leaving = true;
+    clearTimeout(retry);
+    socket?.close();
   });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    leaving = false;
+    connect();
+  });
+  connect();
 }).catch(() => {});

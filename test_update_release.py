@@ -13,7 +13,7 @@ import update_release as updater
 class PublicReleaseTests(TestCase):
     def test_finds_latest_archive_after_a_rate_limit(self):
         tag = "v0.1.0-beta.9"
-        filename, url = updater.release_archive(tag)
+        _, url = updater.release_archive(tag)
         digest = "a" * 64
         releases = (
             '<section data-release-anchor="release-v0.1.0-beta.8"></section>'
@@ -21,7 +21,7 @@ class PublicReleaseTests(TestCase):
         )
         assets = (
             f'<li><a href="{urlsplit(url).path}">ZIP</a>'
-            f'<clipboard-copy aria-label="Copy to clipboard digest for {filename}" '
+            '<clipboard-copy aria-label="Copy to clipboard digest for Пакет обновления" '
             f'value="sha256:{digest}"></clipboard-copy></li>'
         )
         for code in (403, 429):
